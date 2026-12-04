@@ -1,47 +1,19 @@
-# Plaza Tezontle
+# Parque Tezontle — prototipo académico
 
-Frontend de Plaza Tezontle con React, TypeScript, Vite y Tailwind CSS.
+## Ejecutar en Windows
+Node.js 24 recomendado. Descomprimir, abrir la carpeta en VS Code, ejecutar `npm ci` y `npm run dev`. Abrir la URL de Vite. No requiere `.env.local` para el catálogo local.
 
-## Cambios recientes
-- Paleta oscura y elegante con carbón, grafito y dorado.
-- Pantalla de inicio de sesión.
-- Pantalla para crear cuenta.
-- Perfil de usuario.
-- El botón de renta de un local solicita iniciar sesión antes de mostrar el formulario.
-- La sesión demo se conserva en `localStorage` del navegador.
-- No depende de Figma Make.
+## Administración de demostración
+Solo en servidor de desarrollo Vite: admin@parquetezontle.com / admin123. Permite agregar, editar y eliminar registros locales; los cambios se guardan en localStorage. No es autenticación segura ni compartida. No usar datos reales. En compilación publicada no se permite el rol administrador de demostración.
 
-## Ejecutar
+## Pendientes
+- Plano oficial, directorio, horarios, locales y promociones verificados. El esquema por niveles evita superposición pero no representa geometría real.
+- Fotografías de sucursales con autorización. Se mantienen imágenes externas ilustrativas y fichas SVG locales de respaldo.
+- Supabase Auth, políticas RLS, CRUD remoto, solicitudes reales y reportes. Los formularios existentes siguen siendo simulados.
+- Compilación y pruebas en Windows. El entorno de preparación carece de dependencias nativas y del SDK de Supabase; no se certifica ejecución.
 
-```bash
-npm install
-npm run dev
-```
+## Supabase (posteriormente)
+Crear `.env.local` a partir de `.env.example`, usando únicamente clave pública. La conexión de lectura existente se conserva; la edición y autenticación simuladas quedan deshabilitadas al configurar Supabase.
 
-## Nota
-La autenticación actual es de demostración en frontend. Para producción debe conectarse al backend y a PostgreSQL para validar credenciales de forma segura.
-
-## Vistas por rol
-
-### Usuario
-El usuario puede:
-- Consultar tiendas, restaurantes y servicios.
-- Revisar promociones.
-- Consultar el mapa y directorio.
-- Ver locales disponibles y solicitar información.
-- Crear/iniciar sesión en su cuenta y consultar su perfil.
-
-### Administrador
-El administrador cuenta con un panel separado para la demostración con:
-- Resumen de tiendas, promociones, locales y restaurantes.
-- Consulta y búsqueda de tiendas.
-- Consulta y búsqueda de promociones.
-- Control visual del estado de locales.
-- Bandeja de solicitudes: nuevas, en revisión y atendidas.
-- Actividad reciente y accesos rápidos.
-
-**Cuenta administrativa de demostración**
-- Correo: `admin@parquetezontle.com`
-- Contraseña: `admin123`
-
-> La autenticación de esta versión es demostrativa y se guarda en `localStorage`; no sustituye un sistema de autenticación de producción.
+## Actualización del directorio (diciembre 2026)
+223 registros por nivel, incluidos nombres repetidos conservados provisionalmente. La lista de 56 se interpreta como Primer Nivel. Las categorías son orientativas. Las fichas SVG son tarjetas tipográficas propias, no logotipos ni fotos oficiales. Los cuatro planos son capturas proporcionadas del directorio oficial (https://www.parquetezontle.com.mx/directorio/); revisar permisos antes de publicar. Los marcadores son aproximados y solo se incluyen en establecimientos identificados visualmente. No hay rutas físicas verificadas. Horarios, teléfonos, precios, promociones y locales disponibles no se inventan; promociones y locales empiezan vacíos. La base SQL anterior permanece como referencia histórica, no sincronizada con este catálogo. El modo local usa una nueva clave de almacenamiento; la administración sigue siendo de demostración. Para ejecutar: npm ci, npm run dev. No se pudo compilar en el entorno de entrega porque faltan dependencias en caché.

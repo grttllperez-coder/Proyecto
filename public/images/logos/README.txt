@@ -1,0 +1,1 @@
+Coloca logotipos autorizados en WebP, con nombres como liverpool.webp, h-m.webp, sears.webp. Sin archivo se muestra el nombre de la marca.

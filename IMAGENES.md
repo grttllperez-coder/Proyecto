@@ -1,0 +1,1 @@
+Fotografías ilustrativas de Unsplash, agrupadas por giro. Se reutilizan para marcas repetidas y cuando se agota la selección temática. No representan sucursales verificadas. URLs externas no verificadas en ejecución; requieren conexión a internet. Mapas y catálogo sin cambios.

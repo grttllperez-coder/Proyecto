@@ -1,5 +1,18 @@
-import { useState, useMemo, useRef, useEffect } from "react";
-import { stores, promotions, localSpaces, restaurants, services, cargarCatalogo } from "./lib/catalogo";
+import { anchors } from "./mapAnchors";
+import { enviarSolicitud } from "./lib/solicitudes";
+import { supabase } from "./lib/supabase";
+import {
+  cargarAdministracion,
+  agregarRegistro,
+  actualizarRegistro,
+  ocultarRegistro,
+  eliminarRegistro,
+  actualizarSolicitud,
+  type TablaAdmin,
+  type RegistroAdmin,
+} from "./lib/administracion";
+import { useState, useMemo, useEffect } from "react";
+import { stores, promotions, localSpaces, restaurants, services, cargarCatalogo, guardarDemo } from "./lib/catalogo";
 import {
   categoryLabels,
   categoryColors,
@@ -32,6 +45,13 @@ type Page =
 
 // ─── Shared UI ────────────────────────────────────────────────────────────────
 
+function BrandLogo({name}: {name:string}) {
+  const slug = name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+  const [failed,setFailed] = useState(false);
+  useEffect(()=>setFailed(false),[slug]);
+  return <span className="brand-logo">{!failed && <img src={`${import.meta.env.BASE_URL}images/logos/${slug}.webp`} alt={name} loading="lazy" onError={()=>setFailed(true)}/>} {failed && <span className="brand-wordmark">{name}</span>}</span>;
+}
+
 function Badge({
   category,
   small,
@@ -55,7 +75,7 @@ function Badge({
 
 function DiscountBadge({ text }: { text: string }) {
   return (
-    <span className="bg-[#8B6FB3] text-[#FDF8FF] text-xs font-bold px-2 py-1 rounded-full">
+    <span className="bg-[#62477E] text-[#FDF8FF] text-xs font-bold px-2 py-1 rounded-full">
       {text}
     </span>
   );
@@ -90,17 +110,17 @@ function SectionTitle({
     <div className="flex items-end justify-between mb-8">
       <div>
         <h2
-          className="font-display text-3xl md:text-4xl text-[#29323A] mb-2"
+          className="font-display text-3xl md:text-4xl text-[#302638] mb-2"
           style={{ fontFamily: "var(--font-display)" }}
         >
           {title}
         </h2>
-        {subtitle && <p className="text-[#6E5B7D] text-base">{subtitle}</p>}
+        {subtitle && <p className="text-[#62586B] text-base">{subtitle}</p>}
       </div>
       {action && onAction && (
         <button
           onClick={onAction}
-          className="text-[#8B6FB3] font-semibold text-sm hover:underline flex items-center gap-1 shrink-0"
+          className="text-[#62477E] font-semibold text-sm hover:underline flex items-center gap-1 shrink-0"
         >
           {action} →
         </button>
@@ -121,7 +141,7 @@ function SearchBar({
   return (
     <div className="relative">
       <svg
-        className="absolute left-4 top-1/2 -translate-y-1/2 text-[#6E5B7D]"
+        className="absolute left-4 top-1/2 -translate-y-1/2 text-[#62586B]"
         width="18"
         height="18"
         viewBox="0 0 24 24"
@@ -137,37 +157,9 @@ function SearchBar({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="w-full pl-11 pr-4 py-3.5 rounded-2xl border border-[#CBB7DF] bg-[#FBF8FF] text-[#29323A] placeholder-[#6B6A67] focus:outline-none focus:border-[#8B6FB3] focus:ring-2 focus:ring-[#8B6FB3]/10 transition-all text-sm"
+        className="w-full pl-11 pr-4 py-3.5 rounded-2xl border border-[#E4DDE6] bg-[#FFFFFF] text-[#302638] placeholder-[#6B6A67] focus:outline-none focus:border-[#62477E] focus:ring-2 focus:ring-[#62477E]/10 transition-all text-sm"
       />
     </div>
-  );
-}
-
-function AddNewCard({
-  label,
-  description,
-  icon = "+",
-}: {
-  label: string;
-  description: string;
-  icon?: string;
-}) {
-  const handleAdd = () => {
-    window.alert(`Aquí puedes registrar un nuevo ${label.toLowerCase()}.
-
-El formulario de alta se conectará a la base de datos en la siguiente etapa.`);
-  };
-
-  return (
-    <button
-      type="button"
-      onClick={handleAdd}
-      className="min-h-[260px] rounded-2xl border-2 border-dashed border-[#A98BC9] bg-[#FBF8FF]/80 hover:bg-[#EEE2F8] hover:border-[#8B6FB3] transition-all flex flex-col items-center justify-center text-center p-6 group hover-lift"
-    >
-      <span className="w-14 h-14 rounded-2xl bg-[#8B6FB3] text-white grid place-items-center text-3xl font-light shadow-sm group-hover:scale-110 transition-transform">{icon}</span>
-      <span className="mt-4 text-lg font-bold text-[#5B3E7C]">Agregar {label}</span>
-      <span className="mt-1 text-sm text-[#756582] max-w-[210px]">{description}</span>
-    </button>
   );
 }
 
@@ -182,13 +174,16 @@ function ImageWithFallback({
 }) {
   return (
     <img
-      src={src}
+      src={src.startsWith("images/") ? `${import.meta.env.BASE_URL}${src}` : src}
       alt={alt}
       className={className}
       loading="lazy"
       onError={(e) => {
-        (e.target as HTMLImageElement).src =
-          "https://images.unsplash.com/photo-1560472354-b33ff0c44a43?w=600&h=400&fit=crop&auto=format";
+        const img = e.currentTarget;
+        if (img.dataset.fallback) return;
+        img.dataset.fallback = "true";
+        const fichas: Record<string,string> = {"Zara": "zara", "H&M": "hm", "Nike": "nike", "Samsung Store": "samsung", "Liverpool": "liverpool", "Cinépolis": "cinepolis", "MAC Cosmetics": "mac", "Sears": "sears", "Pull&Bear": "pullbear", "Walmart Supercenter": "walmart", "30% en toda la colección de temporada": "p1", "2x1 en calzado selecto": "p2", "Galaxy S25 + audífonos de regalo": "p3", "Martes de cine 2x1": "p4", "40% en colección verano H&M": "p5", "18 meses sin intereses en Liverpool": "p6", "Kit de regalo en MAC Cosmetics": "p7", "Descuento especial tarjeta Walmart": "p8", "A-05": "l1", "B-07": "l2", "C-03": "l3", "D-02": "l4", "E-03": "l5", "F-02": "l6", "Vips": "r1", "McDonald's": "r2", "Sushi Roll": "r3", "KFC": "r4", "Domino's Pizza": "r5", "El Portón": "r6", "BBVA Bancomer": "s1", "Farmacias del Ahorro": "s2", "Telcel Centro de Atención": "s3", "Kumon Centro de Aprendizaje": "s4", "Óptica Devlyn": "s5", "Estacionamiento Parque Tezontle": "s6", "Salón Élite – Estética": "s7", "Coppel": "s8"};
+        img.src = `${import.meta.env.BASE_URL}images/${fichas[alt] ? `fichas/${fichas[alt]}.svg` : "catalogo.svg"}`;
       }}
     />
   );
@@ -225,13 +220,13 @@ function Header({
   };
 
   return (
-    <header className="sticky top-0 z-50 bg-[#FBF8FF]/95 backdrop-blur-sm border-b border-[#CBB7DF] shadow-sm">
+    <header className="sticky top-0 z-50 bg-[#FFFFFF]/95 backdrop-blur-sm border-b border-[#E4DDE6] shadow-sm">
       <div className="max-w-7xl mx-auto px-4 flex items-center justify-between h-16">
         <button
           onClick={() => go("home")}
           className="flex items-center gap-2.5 shrink-0"
         >
-          <div className="w-9 h-9 rounded-xl bg-[#8B6FB3] flex items-center justify-center shadow-sm">
+          <div className="w-9 h-9 rounded-xl bg-[#62477E] flex items-center justify-center shadow-sm">
             <span className="text-[#FDF8FF] text-base font-bold">PT</span>
           </div>
           <div className="leading-tight hidden sm:block">
@@ -254,8 +249,8 @@ function Header({
               onClick={() => go(item.page)}
               className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
                 currentPage === item.page
-                  ? "bg-[#8B6FB3]/15 text-[#6F4B9E]"
-                  : "text-[#4B3568] hover:bg-[#E8DDF0]"
+                  ? "bg-[#62477E]/15 text-[#6F4B9E]"
+                  : "text-[#4B3568] hover:bg-[#F1EBF5]"
               }`}
             >
               {item.label}
@@ -266,15 +261,15 @@ function Header({
         <div className="hidden lg:flex items-center gap-2">
           <button
             onClick={() => go("locales")}
-            className="bg-[#8B6FB3] text-white text-sm font-semibold px-4 py-2 rounded-xl hover:bg-[#755B9D] transition-colors"
+            className="bg-[#62477E] text-white text-sm font-semibold px-4 py-2 rounded-xl hover:bg-[#49335F] transition-colors"
           >
             Rentar Local
           </button>
           <button
             onClick={() => go(isLoggedIn ? "profile" : "login")}
-            className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-semibold text-[#4B3568] border border-[#CBB7DF] hover:bg-[#E8DDF0] transition-colors"
+            className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-semibold text-[#4B3568] border border-[#E4DDE6] hover:bg-[#F1EBF5] transition-colors"
           >
-            <span className="w-7 h-7 rounded-full bg-[#8B6FB3] text-white grid place-items-center text-xs font-bold">
+            <span className="w-7 h-7 rounded-full bg-[#62477E] text-white grid place-items-center text-xs font-bold">
               {isLoggedIn ? "U" : "→"}
             </span>
             {isLoggedIn ? "Mi perfil" : "Iniciar sesión"}
@@ -300,7 +295,7 @@ function Header({
       </div>
 
       {mobileOpen && (
-        <div className="lg:hidden bg-[#FBF8FF] border-t border-[#CBB7DF] p-4 animate-fade-in">
+        <div className="lg:hidden bg-[#FFFFFF] border-t border-[#E4DDE6] p-4 animate-fade-in">
           <div className="grid grid-cols-2 gap-2">
             {navItems.map((item) => (
               <button
@@ -308,8 +303,8 @@ function Header({
                 onClick={() => go(item.page)}
                 className={`px-3 py-2.5 rounded-xl text-sm font-medium text-left transition-colors ${
                   currentPage === item.page
-                    ? "bg-[#8B6FB3]/15 text-[#6F4B9E]"
-                    : "text-[#4B3568] hover:bg-[#E8DDF0]"
+                    ? "bg-[#62477E]/15 text-[#6F4B9E]"
+                    : "text-[#4B3568] hover:bg-[#F1EBF5]"
                 }`}
               >
                 {item.label}
@@ -318,13 +313,13 @@ function Header({
           </div>
           <button
             onClick={() => go("locales")}
-            className="mt-3 w-full bg-[#8B6FB3] text-[#29323A] text-sm font-semibold px-4 py-3 rounded-xl"
+            className="mt-3 w-full bg-[#62477E] text-[#302638] text-sm font-semibold px-4 py-3 rounded-xl"
           >
             Rentar un Local
           </button>
           <button
             onClick={() => go(isLoggedIn ? "profile" : "login")}
-            className="mt-2 w-full border border-[#CBB7DF] text-[#FDF8FF] text-sm font-semibold px-4 py-3 rounded-xl"
+            className="mt-2 w-full border border-[#E4DDE6] text-[#FDF8FF] text-sm font-semibold px-4 py-3 rounded-xl"
           >
             {isLoggedIn ? "Mi perfil" : "Iniciar sesión"}
           </button>
@@ -362,7 +357,9 @@ function HomePage({
     if (search.trim()) navigate("stores");
   };
 
-  const featuredStores = stores.filter((s) => s.featured).slice(0, 6);
+  const preferred = [ ["LIVERPOOL", "Planta Baja"], ["ZARA", "Primer Nivel"], ["NIKE", "Primer Nivel"], ["H&M", "Planta Baja"] ];
+  const candidates = [...preferred.flatMap(([name, floor]) => stores.filter(s => s.name === name && s.floor === floor)), ...stores.filter(s => s.featured), ...stores];
+  const featuredStores = candidates.filter((s, i) => candidates.findIndex(t => t.name.toLowerCase() === s.name.toLowerCase()) === i).slice(0, 4);
   const featuredPromos = promotions.slice(0, 3);
 
   return (
@@ -371,16 +368,16 @@ function HomePage({
       <section className="relative h-[85vh] min-h-[560px] overflow-hidden">
         <ImageWithFallback
           src="https://images.unsplash.com/photo-1781910239473-457e11ef44de?w=1600&h=900&fit=crop&auto=format"
-          alt="Parque Tezontle interior"
+          alt="Interior comercial ilustrativo"
           className="absolute inset-0 w-full h-full object-cover"
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#29323A]/80 via-[#29323A]/50 to-transparent" />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#29323A]/60 via-transparent to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#302638]/80 via-[#302638]/50 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#302638]/60 via-transparent to-transparent" />
 
         <div className="relative h-full max-w-7xl mx-auto px-4 flex flex-col justify-center">
           <div className="max-w-2xl animate-fade-in">
-            <div className="inline-flex items-center gap-2 bg-[#FBF8FF]/15 backdrop-blur-sm border border-[#CBB7DF]/20 rounded-full px-4 py-1.5 mb-6">
-              <span className="w-2 h-2 rounded-full bg-[#A892C9] animate-pulse" />
+            <div className="inline-flex items-center gap-2 bg-[#FFFFFF]/15 backdrop-blur-sm border border-[#E4DDE6]/20 rounded-full px-4 py-1.5 mb-6">
+              <span className="w-2 h-2 rounded-full bg-[#D8BD89] animate-pulse" />
               <span className="text-[#FDF8FF]/90 text-sm font-medium">
                 Abierto hoy · 10:00 – 21:00
               </span>
@@ -391,21 +388,21 @@ function HomePage({
             >
               Descubre
               <br />
-              <span className="text-[#A892C9]">Parque Tezontle</span>
+              <span className="text-[#D8BD89]">Parque Tezontle</span>
             </h1>
             <p className="text-[#FDF8FF]/80 text-lg md:text-xl mb-8 max-w-lg leading-relaxed">
-              El centro comercial más completo de Iztapalapa. Más de 200 tiendas, restaurantes y entretenimiento en un solo lugar.
+              Explora tiendas, restaurantes, servicios y oportunidades comerciales en un solo lugar.
             </p>
             <div className="flex flex-wrap gap-3">
               <button
                 onClick={() => navigate("stores")}
-                className="bg-[#8B6FB3] hover:bg-[#755B9D] text-[#FDF8FF] font-semibold px-7 py-3.5 rounded-xl transition-colors shadow-lg"
+                className="bg-[#62477E] hover:bg-[#49335F] text-[#FDF8FF] font-semibold px-7 py-3.5 rounded-xl transition-colors shadow-lg"
               >
                 Explorar Tiendas
               </button>
               <button
                 onClick={() => navigate("promotions")}
-                className="bg-[#FBF8FF]/15 backdrop-blur-sm hover:bg-[#FBF8FF]/25 text-[#FDF8FF] font-semibold px-7 py-3.5 rounded-xl border border-[#CBB7DF]/30 transition-colors"
+                className="bg-[#FFFFFF]/15 backdrop-blur-sm hover:bg-[#FFFFFF]/25 text-[#FDF8FF] font-semibold px-7 py-3.5 rounded-xl border border-[#E4DDE6]/30 transition-colors"
               >
                 Ver Promociones
               </button>
@@ -415,16 +412,16 @@ function HomePage({
 
         <div className="absolute bottom-8 right-8 hidden md:flex flex-col items-center gap-2 text-[#FDF8FF]/60">
           <span className="text-xs uppercase tracking-widest">Scroll</span>
-          <div className="w-px h-12 bg-[#FBF8FF]/30" />
+          <div className="w-px h-12 bg-[#FFFFFF]/30" />
         </div>
       </section>
 
       {/* Searchbar */}
-      <section className="bg-[#FBF8FF] py-6 shadow-sm sticky top-16 z-40 border-b border-[#CBB7DF]">
+      <section className="bg-[#FFFFFF] py-6 shadow-sm sticky top-16 z-40 border-b border-[#E4DDE6]">
         <div className="max-w-3xl mx-auto px-4">
           <div className="relative">
             <svg
-              className="absolute left-4 top-1/2 -translate-y-1/2 text-[#6E5B7D]"
+              className="absolute left-4 top-1/2 -translate-y-1/2 text-[#62586B]"
               width="20"
               height="20"
               viewBox="0 0 24 24"
@@ -441,11 +438,11 @@ function HomePage({
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleSearch()}
               placeholder="¿Qué estás buscando? Busca tiendas, restaurantes, servicios..."
-              className="w-full pl-12 pr-32 py-4 rounded-2xl border-2 border-[#CBB7DF] bg-[#FBF8FF] text-[#29323A] placeholder-[#6B6A67] focus:outline-none focus:border-[#8B6FB3] transition-colors text-sm"
+              className="w-full pl-12 pr-32 py-4 rounded-2xl border-2 border-[#E4DDE6] bg-[#FFFFFF] text-[#302638] placeholder-[#6B6A67] focus:outline-none focus:border-[#62477E] transition-colors text-sm"
             />
             <button
               onClick={handleSearch}
-              className="absolute right-2 top-1/2 -translate-y-1/2 bg-[#8B6FB3] text-[#FDF8FF] px-5 py-2 rounded-xl text-sm font-semibold hover:bg-[#755B9D] transition-colors"
+              className="absolute right-2 top-1/2 -translate-y-1/2 bg-[#62477E] text-[#FDF8FF] px-5 py-2 rounded-xl text-sm font-semibold hover:bg-[#49335F] transition-colors"
             >
               Buscar
             </button>
@@ -461,7 +458,7 @@ function HomePage({
             <button
               key={cat.id}
               onClick={() => navigate("stores")}
-              className="group flex flex-col items-center gap-3 p-5 rounded-2xl border border-[#CBB7DF] hover:border-[#8B6FB3]/30 hover:shadow-md transition-all bg-[#FBF8FF]"
+              className="group flex flex-col items-center gap-3 p-5 rounded-2xl border border-[#E4DDE6] hover:border-[#62477E]/30 hover:shadow-md transition-all bg-[#FFFFFF]"
             >
               <div
                 className="w-14 h-14 rounded-2xl flex items-center justify-center text-2xl group-hover:scale-110 transition-transform"
@@ -478,7 +475,7 @@ function HomePage({
       </section>
 
       {/* Featured stores */}
-      <section className="bg-[#E8DDF0] py-16">
+      <section className="bg-[#F1EBF5] py-16">
         <div className="max-w-7xl mx-auto px-4">
           <SectionTitle
             title="Tiendas Destacadas"
@@ -486,35 +483,8 @@ function HomePage({
             action="Ver todas"
             onAction={() => navigate("stores")}
           />
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {featuredStores.map((store) => (
-              <button
-                key={store.id}
-                onClick={() => onSelectStore(store.id)}
-                className="text-left bg-[#FBF8FF] rounded-2xl overflow-hidden shadow-sm hover-lift border border-[#CBB7DF]/50"
-              >
-                <div className="h-48 overflow-hidden bg-[#DFD3E8]">
-                  <ImageWithFallback
-                    src={store.image}
-                    alt={store.name}
-                    className="w-full h-full object-cover hover:scale-105 transition-transform duration-500"
-                  />
-                </div>
-                <div className="p-5">
-                  <div className="flex items-start justify-between mb-2">
-                    <h3 className="font-bold text-[#29323A] text-lg">{store.name}</h3>
-                    <Badge category={store.category} small />
-                  </div>
-                  <p className="text-[#6E5B7D] text-sm mb-3 line-clamp-2">
-                    {store.description}
-                  </p>
-                  <div className="flex items-center gap-1 text-[#6E5B7D] text-xs">
-                    <span>📍</span>
-                    <span>{store.local} · {store.floor}</span>
-                  </div>
-                </div>
-              </button>
-            ))}
+          <div className="brand-grid featured-brands">
+            {featuredStores.map(store=><button key={store.id} className="brand-tile" onClick={()=>onSelectStore(store.id)}><span className="catalog-photo"><ImageWithFallback src={store.image} alt={`Imagen ilustrativa: ${store.name}`} className="catalog-photo-img"/></span><span className="brand-meta"><strong>{store.name}</strong><small>{store.floor}</small></span></button>)}
           </div>
         </div>
       </section>
@@ -522,8 +492,8 @@ function HomePage({
       {/* Promotions preview */}
       <section className="max-w-7xl mx-auto px-4 py-16">
         <SectionTitle
-          title="Promociones Activas"
-          subtitle="No te pierdas estas ofertas exclusivas"
+          title="Promociones"
+         subtitle="Descubre nuestras promociones y descuentos"
           action="Ver todas"
           onAction={() => navigate("promotions")}
         />
@@ -532,9 +502,9 @@ function HomePage({
             <button
               key={promo.id}
               onClick={() => onSelectPromotion(promo.id)}
-              className="text-left bg-[#FBF8FF] rounded-2xl overflow-hidden border border-[#CBB7DF] hover-lift"
+              className="text-left bg-[#FFFFFF] rounded-2xl overflow-hidden border border-[#E4DDE6] hover-lift"
             >
-              <div className="relative h-44 bg-[#DFD3E8] overflow-hidden">
+              <div className="relative h-44 bg-[#EDE7F3] overflow-hidden">
                 <ImageWithFallback
                   src={promo.image}
                   alt={promo.title}
@@ -545,11 +515,11 @@ function HomePage({
                 </div>
               </div>
               <div className="p-4">
-                <p className="text-[#6E5B7D] text-xs mb-1">{promo.storeName}</p>
-                <h3 className="font-bold text-[#29323A] text-sm line-clamp-2 mb-2">
+                <p className="text-[#62586B] text-xs mb-1">{promo.storeName}</p>
+                <h3 className="font-bold text-[#302638] text-sm line-clamp-2 mb-2">
                   {promo.title}
                 </h3>
-                <p className="text-[#6E5B7D] text-xs">Vigente hasta: {promo.validUntil}</p>
+                <p className="text-[#62586B] text-xs">Vigente hasta: {promo.validUntil}</p>
               </div>
             </button>
           ))}
@@ -557,7 +527,7 @@ function HomePage({
       </section>
 
       {/* Stats */}
-      <section className="bg-[#29323A] py-16">
+      <section className="bg-[#302638] py-16">
         <div className="max-w-7xl mx-auto px-4">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
             {[
@@ -568,7 +538,7 @@ function HomePage({
             ].map((s) => (
               <div key={s.label}>
                 <div
-                  className="text-4xl md:text-5xl text-[#A892C9] font-bold mb-2"
+                  className="text-4xl md:text-5xl text-[#D8BD89] font-bold mb-2"
                   style={{ fontFamily: "var(--font-display)" }}
                 >
                   {s.value}
@@ -582,7 +552,7 @@ function HomePage({
 
       {/* Available spaces CTA */}
       <section className="max-w-7xl mx-auto px-4 py-16">
-        <div className="bg-gradient-to-br from-[#8B6FB3] to-[#755B9D] rounded-3xl p-10 md:p-14 flex flex-col md:flex-row items-center justify-between gap-8">
+        <div className="bg-gradient-to-br from-[#62477E] to-[#49335F] rounded-3xl p-10 md:p-14 flex flex-col md:flex-row items-center justify-between gap-8">
           <div>
             <h2
               className="text-3xl md:text-4xl text-[#FDF8FF] mb-3"
@@ -597,13 +567,13 @@ function HomePage({
           <div className="flex gap-3 shrink-0">
             <button
               onClick={() => navigate("locales")}
-              className="bg-[#FBF8FF] text-[#8B6FB3] font-bold px-7 py-3.5 rounded-xl hover:bg-[#E8DDF0] transition-colors"
+              className="bg-[#FFFFFF] text-[#62477E] font-bold px-7 py-3.5 rounded-xl hover:bg-[#F1EBF5] transition-colors"
             >
               Ver Locales
             </button>
             <button
               onClick={() => navigate("contact")}
-              className="border-2 border-[#CBB7DF]/40 text-[#FDF8FF] font-semibold px-7 py-3.5 rounded-xl hover:bg-[#FBF8FF]/10 transition-colors"
+              className="border-2 border-[#E4DDE6]/40 text-[#FDF8FF] font-semibold px-7 py-3.5 rounded-xl hover:bg-[#FFFFFF]/10 transition-colors"
             >
               Contactar
             </button>
@@ -612,12 +582,12 @@ function HomePage({
       </section>
 
       {/* Location & Hours */}
-      <section className="bg-[#E8DDF0] py-16">
+      <section className="bg-[#F1EBF5] py-16">
         <div className="max-w-7xl mx-auto px-4">
           <div className="grid md:grid-cols-2 gap-10 items-center">
             <div>
               <h2
-                className="text-3xl md:text-4xl text-[#29323A] mb-6"
+                className="text-3xl md:text-4xl text-[#302638] mb-6"
                 style={{ fontFamily: "var(--font-display)" }}
               >
                 Cómo llegar
@@ -626,51 +596,51 @@ function HomePage({
                 <div className="flex items-start gap-3">
                   <span className="text-xl mt-0.5">📍</span>
                   <div>
-                    <p className="font-semibold text-[#29323A]">Dirección</p>
-                    <p className="text-[#6E5B7D] text-sm">
+                    <p className="font-semibold text-[#302638]">Dirección</p>
+                    <p className="text-[#62586B] text-sm">
                       Calz. de la Viga s/n esq. Av. Javier Rojo Gómez,<br />
                       Col. Agrícola Pantitlán, Iztapalapa, CDMX C.P. 08100
                     </p>
-                    <p className="text-[#6E5B7D] text-xs mt-1 italic">*Datos de demostración</p>
+                    <p className="text-[#62586B] text-xs mt-1 italic">*Datos de demostración</p>
                   </div>
                 </div>
                 <div className="flex items-start gap-3">
                   <span className="text-xl mt-0.5">🕐</span>
                   <div>
-                    <p className="font-semibold text-[#29323A]">Horarios</p>
-                    <p className="text-[#6E5B7D] text-sm">Lunes a Domingo: 10:00 – 21:00</p>
-                    <p className="text-[#6E5B7D] text-sm">Walmart: 07:00 – 22:00</p>
+                    <p className="font-semibold text-[#302638]">Horarios</p>
+                    <p className="text-[#62586B] text-sm">Lunes a Domingo: 10:00 – 21:00</p>
+                    <p className="text-[#62586B] text-sm">Walmart: 07:00 – 22:00</p>
                   </div>
                 </div>
                 <div className="flex items-start gap-3">
                   <span className="text-xl mt-0.5">🚇</span>
                   <div>
-                    <p className="font-semibold text-[#29323A]">Transporte</p>
-                    <p className="text-[#6E5B7D] text-sm">Metro Iztapalapa (Línea 8)</p>
-                    <p className="text-[#6E5B7D] text-sm">Trolebús, Microbús y estacionamiento propio</p>
+                    <p className="font-semibold text-[#302638]">Transporte</p>
+                    <p className="text-[#62586B] text-sm">Metro Iztapalapa (Línea 8)</p>
+                    <p className="text-[#62586B] text-sm">Trolebús, Microbús y estacionamiento propio</p>
                   </div>
                 </div>
                 <div className="flex items-start gap-3">
                   <span className="text-xl mt-0.5">📞</span>
                   <div>
-                    <p className="font-semibold text-[#29323A]">Contacto General</p>
-                    <p className="text-[#6E5B7D] text-sm">55 5600 0000 · info@parquetezontle.mx</p>
-                    <p className="text-[#6E5B7D] text-xs mt-1 italic">*Datos de demostración</p>
+                    <p className="font-semibold text-[#302638]">Contacto General</p>
+                    <p className="text-[#62586B] text-sm">55 5600 0000 · info@parquetezontle.mx</p>
+                    <p className="text-[#62586B] text-xs mt-1 italic">*Datos de demostración</p>
                   </div>
                 </div>
               </div>
             </div>
-            <div className="bg-[#DFD3E8] rounded-2xl overflow-hidden h-72 relative">
+            <div className="bg-[#EDE7F3] rounded-2xl overflow-hidden h-72 relative">
               <ImageWithFallback
                 src="https://images.unsplash.com/photo-1777229567995-40d60f843d02?w=800&h=500&fit=crop&auto=format"
                 alt="Parque Tezontle"
                 className="w-full h-full object-cover"
               />
-              <div className="absolute inset-0 bg-[#29323A]/20" />
-              <div className="absolute bottom-4 left-4 bg-[#FBF8FF] rounded-xl px-4 py-3 shadow-lg">
-                <p className="text-xs text-[#6E5B7D]">Centro Comercial</p>
-                <p className="font-bold text-[#29323A]">Parque Tezontle</p>
-                <p className="text-xs text-[#8B6FB3]">Iztapalapa, CDMX</p>
+              <div className="absolute inset-0 bg-[#302638]/20" />
+              <div className="absolute bottom-4 left-4 bg-[#FFFFFF] rounded-xl px-4 py-3 shadow-lg">
+                <p className="text-xs text-[#62586B]">Centro Comercial</p>
+                <p className="font-bold text-[#302638]">Parque Tezontle</p>
+                <p className="text-xs text-[#62477E]">Iztapalapa, CDMX</p>
               </div>
             </div>
           </div>
@@ -678,12 +648,12 @@ function HomePage({
       </section>
 
       {/* Footer */}
-      <footer className="bg-[#29323A] text-[#FDF8FF]/60 py-12">
+      <footer className="bg-[#302638] text-[#FDF8FF]/60 py-12">
         <div className="max-w-7xl mx-auto px-4">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-8 mb-10">
             <div>
               <div className="flex items-center gap-2 mb-4">
-                <div className="w-8 h-8 bg-[#8B6FB3] rounded-lg flex items-center justify-center">
+                <div className="w-8 h-8 bg-[#62477E] rounded-lg flex items-center justify-center">
                   <span className="text-[#FDF8FF] text-xs font-bold">PT</span>
                 </div>
                 <span className="text-[#FDF8FF] font-bold text-sm">Parque Tezontle</span>
@@ -720,7 +690,7 @@ function HomePage({
               </div>
             ))}
           </div>
-          <div className="border-t border-[#CBB7DF]/10 pt-6 flex flex-col sm:flex-row justify-between gap-2 text-xs">
+          <div className="border-t border-[#E4DDE6]/10 pt-6 flex flex-col sm:flex-row justify-between gap-2 text-xs">
             <p>© 2026 Parque Tezontle · Todos los derechos reservados</p>
             <p className="text-[#FDF8FF]/40">Datos de demostración — Prototipo web</p>
           </div>
@@ -741,7 +711,7 @@ function StoresPage({
 }) {
   const [search, setSearch] = useState(initialSearch);
   const [cat, setCat] = useState<Category | "all">("all");
-  const [floor, setFloor] = useState<"all" | "Planta Baja" | "Planta Alta">("all");
+  const [floor, setFloor] = useState<"all" | Store["floor"]>("all");
   const [sort, setSort] = useState<"name" | "category">("name");
 
   const filtered = useMemo(() => {
@@ -768,21 +738,21 @@ function StoresPage({
   ];
 
   return (
-    <div className="min-h-screen bg-[#E4D7F2]">
-      <div className="bg-[#FBF8FF] border-b border-[#CBB7DF]">
+    <div className="min-h-screen bg-[#F8F6F2]">
+      <div className="bg-[#FFFFFF] border-b border-[#E4DDE6]">
         <div className="max-w-7xl mx-auto px-4 py-10">
           <h1
-            className="text-4xl text-[#29323A] mb-2"
+            className="text-4xl text-[#302638] mb-2"
             style={{ fontFamily: "var(--font-display)" }}
           >
             Tiendas
           </h1>
-          <p className="text-[#6E5B7D]">Explora todas las tiendas de Parque Tezontle</p>
+          <p className="text-[#62586B]">Explora todas las tiendas de Parque Tezontle</p>
         </div>
       </div>
 
       <div className="max-w-7xl mx-auto px-4 py-8">
-        <div className="bg-[#FBF8FF] rounded-2xl border border-[#CBB7DF] p-5 mb-8">
+        <div className="bg-[#FFFFFF] rounded-2xl border border-[#E4DDE6] p-5 mb-8">
           <div className="flex flex-col md:flex-row gap-4">
             <div className="flex-1">
               <SearchBar value={search} onChange={setSearch} placeholder="Buscar tienda..." />
@@ -790,16 +760,16 @@ function StoresPage({
             <select
               value={floor}
               onChange={(e) => setFloor(e.target.value as typeof floor)}
-              className="px-4 py-3.5 rounded-2xl border border-[#CBB7DF] text-sm text-[#4B3568] bg-[#FBF8FF] focus:outline-none focus:border-[#8B6FB3] min-w-[160px]"
+              className="px-4 py-3.5 rounded-2xl border border-[#E4DDE6] text-sm text-[#4B3568] bg-[#FFFFFF] focus:outline-none focus:border-[#62477E] min-w-[160px]"
             >
               <option value="all">Todos los niveles</option>
               <option value="Planta Baja">Planta Baja</option>
-              <option value="Planta Alta">Planta Alta</option>
+              <option value="Sótano 1">Sótano 1</option><option value="Primer Nivel">Primer Nivel</option><option value="Segundo Nivel">Segundo Nivel</option>
             </select>
             <select
               value={sort}
               onChange={(e) => setSort(e.target.value as typeof sort)}
-              className="px-4 py-3.5 rounded-2xl border border-[#CBB7DF] text-sm text-[#4B3568] bg-[#FBF8FF] focus:outline-none focus:border-[#8B6FB3] min-w-[160px]"
+              className="px-4 py-3.5 rounded-2xl border border-[#E4DDE6] text-sm text-[#4B3568] bg-[#FFFFFF] focus:outline-none focus:border-[#62477E] min-w-[160px]"
             >
               <option value="name">Ordenar: A–Z</option>
               <option value="category">Ordenar: Categoría</option>
@@ -810,8 +780,8 @@ function StoresPage({
               onClick={() => setCat("all")}
               className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
                 cat === "all"
-                  ? "bg-[#8B6FB3] text-[#FDF8FF] border-[#8B6FB3]"
-                  : "bg-[#FBF8FF] text-[#4B3568] border-[#CBB7DF] hover:border-[#8B6FB3]/50"
+                  ? "bg-[#62477E] text-[#FDF8FF] border-[#62477E]"
+                  : "bg-[#FFFFFF] text-[#4B3568] border-[#E4DDE6] hover:border-[#62477E]/50"
               }`}
             >
               Todas
@@ -824,7 +794,7 @@ function StoresPage({
                   cat === c
                     ? "text-[#FDF8FF] border-transparent"
 
-  : "bg-[#FBF8FF] text-[#4B3568] border-[#CBB7DF] hover:border-opacity-50"
+  : "bg-[#FFFFFF] text-[#4B3568] border-[#E4DDE6] hover:border-opacity-50"
                 }`}
                 style={
                   cat === c
@@ -838,50 +808,21 @@ function StoresPage({
           </div>
         </div>
 
-        <p className="text-[#6E5B7D] text-sm mb-6">{filtered.length} tiendas encontradas</p>
+        <p className="text-[#62586B] text-sm mb-6">{filtered.length} tiendas encontradas</p>
 
         {filtered.length === 0 ? (
           <div className="text-center py-20">
             <p className="text-5xl mb-4">🔍</p>
-            <p className="text-[#6E5B7D] text-lg">No encontramos tiendas con ese criterio</p>
+            <p className="text-[#62586B] text-lg">No encontramos tiendas con ese criterio</p>
             <button
               onClick={() => { setSearch(""); setCat("all"); setFloor("all"); }}
-              className="mt-4 text-[#8B6FB3] font-medium hover:underline"
+              className="mt-4 text-[#62477E] font-medium hover:underline"
             >
               Limpiar filtros
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-            <AddNewCard label="tienda" description="Registra una nueva tienda en el directorio." />
-            {filtered.map((store) => (
-              <button
-                key={store.id}
-                onClick={() => onSelectStore(store.id)}
-                className="text-left bg-[#FBF8FF] rounded-2xl overflow-hidden border border-[#CBB7DF] hover-lift group"
-              >
-                <div className="h-44 bg-[#DFD3E8] overflow-hidden">
-                  <ImageWithFallback
-                    src={store.image}
-                    alt={store.name}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                  />
-                </div>
-                <div className="p-4">
-                  <div className="flex items-start justify-between mb-1">
-                    <h3 className="font-bold text-[#29323A]">{store.name}</h3>
-                    <Badge category={store.category} small />
-                  </div>
-                  <p className="text-[#6E5B7D] text-xs mb-3 line-clamp-2">{store.description}</p>
-                  <div className="flex items-center justify-between text-xs text-[#6E5B7D]">
-                    <span>📍 {store.local}</span>
-                    <span className="bg-[#E8DDF0] px-2 py-0.5 rounded-full">{store.floor}</span>
-                  </div>
-                  <p className="text-xs text-[#6E5B7D] mt-1">🕐 {store.hours}</p>
-                </div>
-              </button>
-            ))}
-          </div>
+          <div className="brand-grid">{filtered.map(store=><button key={store.id} className="brand-tile" onClick={()=>onSelectStore(store.id)}><span className="catalog-photo"><ImageWithFallback src={store.image} alt={`Imagen ilustrativa: ${store.name}`} className="catalog-photo-img"/></span><span className="brand-meta"><strong>{store.name}</strong><small>{categoryLabels[store.category]} · {store.floor}</small></span></button>)}</div>
         )}
       </div>
     </div>
@@ -906,18 +847,18 @@ function StoreDetailPage({
   const storePromos = promotions.filter((p) => p.storeId === store.id);
 
   return (
-    <div className="min-h-screen bg-[#E4D7F2]">
+    <div className="min-h-screen bg-[#F8F6F2]">
       <div className="max-w-7xl mx-auto px-4 py-8">
         <button
           onClick={onBack}
-          className="flex items-center gap-2 text-[#6E5B7D] hover:text-[#29323A] mb-6 transition-colors"
+          className="flex items-center gap-2 text-[#62586B] hover:text-[#302638] mb-6 transition-colors"
         >
           ← Regresar
         </button>
 
         <div className="grid lg:grid-cols-2 gap-10">
           <div>
-            <div className="rounded-2xl overflow-hidden bg-[#DFD3E8] h-80 mb-3">
+            <div className="rounded-2xl overflow-hidden bg-[#EDE7F3] h-80 mb-3">
               <ImageWithFallback
                 src={allImages[activeImage]}
                 alt={store.name}
@@ -931,7 +872,7 @@ function StoreDetailPage({
                     key={i}
                     onClick={() => setActiveImage(i)}
                     className={`w-20 h-16 rounded-xl overflow-hidden shrink-0 border-2 transition-all ${
-                      i === activeImage ? "border-[#8B6FB3]" : "border-transparent"
+                      i === activeImage ? "border-[#62477E]" : "border-transparent"
                     }`}
                   >
                     <ImageWithFallback
@@ -948,14 +889,14 @@ function StoreDetailPage({
           <div>
             <Badge category={store.category} />
             <h1
-              className="text-4xl text-[#29323A] mt-3 mb-4"
+              className="text-4xl text-[#302638] mt-3 mb-4"
               style={{ fontFamily: "var(--font-display)" }}
             >
               {store.name}
             </h1>
-            <p className="text-[#6E5B7D] text-base leading-relaxed mb-6">{store.description}</p>
+            <p className="text-[#62586B] text-base leading-relaxed mb-6">{store.description}</p>
 
-            <div className="space-y-4 bg-[#FBF8FF] rounded-2xl p-5 border border-[#CBB7DF]">
+            <div className="space-y-4 bg-[#FFFFFF] rounded-2xl p-5 border border-[#E4DDE6]">
               {[
                 { icon: "📍", label: "Ubicación", value: `${store.local} · ${store.floor}` },
                 { icon: "🕐", label: "Horario", value: store.hours },
@@ -967,8 +908,8 @@ function StoreDetailPage({
                 <div key={item.label} className="flex items-start gap-3">
                   <span className="text-lg">{item.icon}</span>
                   <div>
-                    <p className="text-xs text-[#6E5B7D] font-medium">{item.label}</p>
-                    <p className="text-sm text-[#29323A]">{item.value}</p>
+                    <p className="text-xs text-[#62586B] font-medium">{item.label}</p>
+                    <p className="text-sm text-[#302638]">{item.value}</p>
                   </div>
                 </div>
               ))}
@@ -978,7 +919,7 @@ function StoreDetailPage({
               {store.tags.map((tag) => (
                 <span
                   key={tag}
-                  className="text-xs bg-[#E8DDF0] text-[#A79A88] px-3 py-1 rounded-full"
+                  className="text-xs bg-[#F1EBF5] text-[#A79A88] px-3 py-1 rounded-full"
                 >
                   {tag}
                 </span>
@@ -988,13 +929,13 @@ function StoreDetailPage({
             <div className="flex gap-3 mt-6">
               <button
                 onClick={navigateToMap}
-                className="flex-1 bg-[#8B6FB3] text-[#FDF8FF] font-semibold py-3.5 rounded-xl hover:bg-[#755B9D] transition-colors"
+                className="flex-1 bg-[#62477E] text-[#FDF8FF] font-semibold py-3.5 rounded-xl hover:bg-[#49335F] transition-colors"
               >
                 Ver en el Mapa
               </button>
               <a
                 href={`tel:${store.phone}`}
-                className="flex-1 border-2 border-[#8B6FB3] text-[#8B6FB3] font-semibold py-3.5 rounded-xl text-center hover:bg-[#8B6FB3]/5 transition-colors"
+                className="flex-1 border-2 border-[#62477E] text-[#62477E] font-semibold py-3.5 rounded-xl text-center hover:bg-[#62477E]/5 transition-colors"
               >
                 Llamar
               </a>
@@ -1010,17 +951,17 @@ function StoreDetailPage({
                 <button
                   key={promo.id}
                   onClick={() => onSelectPromotion(promo.id)}
-                  className="text-left bg-[#FBF8FF] rounded-2xl overflow-hidden border border-[#CBB7DF] hover-lift"
+                  className="text-left bg-[#FFFFFF] rounded-2xl overflow-hidden border border-[#E4DDE6] hover-lift"
                 >
-                  <div className="relative h-36 bg-[#DFD3E8] overflow-hidden">
+                  <div className="relative h-36 bg-[#EDE7F3] overflow-hidden">
                     <ImageWithFallback src={promo.image} alt={promo.title} className="w-full h-full object-cover" />
                     <div className="absolute top-2 left-2">
                       <DiscountBadge text={promo.discount} />
                     </div>
                   </div>
                   <div className="p-4">
-                    <h3 className="font-bold text-[#29323A] text-sm mb-1">{promo.title}</h3>
-                    <p className="text-[#6E5B7D] text-xs">Hasta: {promo.validUntil}</p>
+                    <h3 className="font-bold text-[#302638] text-sm mb-1">{promo.title}</h3>
+                    <p className="text-[#62586B] text-xs">Hasta: {promo.validUntil}</p>
                   </div>
                 </button>
               ))}
@@ -1054,25 +995,25 @@ function PromotionsPage({
   });
 
   return (
-    <div className="min-h-screen bg-[#E4D7F2]">
-      <div className="bg-[#FBF8FF] border-b border-[#CBB7DF]">
+    <div className="min-h-screen bg-[#F8F6F2]">
+      <div className="bg-[#FFFFFF] border-b border-[#E4DDE6]">
         <div className="max-w-7xl mx-auto px-4 py-10">
           <h1
-            className="text-4xl text-[#29323A] mb-2"
+            className="text-4xl text-[#302638] mb-2"
             style={{ fontFamily: "var(--font-display)" }}
           >
             Promociones
           </h1>
-          <p className="text-[#6E5B7D]">Ofertas y descuentos exclusivos en Parque Tezontle</p>
+          <p className="text-[#62586B]">Promociones de demostración e imágenes ilustrativas; no son ofertas vigentes.</p>
         </div>
       </div>
 
       <div className="max-w-7xl mx-auto px-4 py-8">
-        <div className="bg-[#FBF8FF] rounded-2xl border border-[#CBB7DF] p-5 mb-8 flex flex-wrap gap-4">
+        <div className="bg-[#FFFFFF] rounded-2xl border border-[#E4DDE6] p-5 mb-8 flex flex-wrap gap-4">
           <select
             value={cat}
             onChange={(e) => setCat(e.target.value as typeof cat)}
-            className="px-4 py-3 rounded-xl border border-[#CBB7DF] text-sm text-[#4B3568] bg-[#FBF8FF] focus:outline-none focus:border-[#8B6FB3]"
+            className="px-4 py-3 rounded-xl border border-[#E4DDE6] text-sm text-[#4B3568] bg-[#FFFFFF] focus:outline-none focus:border-[#62477E]"
           >
             <option value="all">Todas las categorías</option>
             {allCategories.map((c) => (
@@ -1084,7 +1025,7 @@ function PromotionsPage({
           <select
             value={storeFilter}
             onChange={(e) => setStoreFilter(e.target.value)}
-            className="px-4 py-3 rounded-xl border border-[#CBB7DF] text-sm text-[#4B3568] bg-[#FBF8FF] focus:outline-none focus:border-[#8B6FB3]"
+            className="px-4 py-3 rounded-xl border border-[#E4DDE6] text-sm text-[#4B3568] bg-[#FFFFFF] focus:outline-none focus:border-[#62477E]"
           >
             <option value="all">Todas las tiendas</option>
             {storeNames.map((s) => (
@@ -1096,20 +1037,19 @@ function PromotionsPage({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-          <AddNewCard label="promoción" description="Publica una nueva oferta o descuento." />
           {filtered.map((promo) => (
             <button
               key={promo.id}
               onClick={() => onSelectPromotion(promo.id)}
-              className="text-left bg-[#FBF8FF] rounded-2xl overflow-hidden border border-[#CBB7DF] hover-lift group"
+              className="text-left bg-[#FFFFFF] rounded-2xl overflow-hidden border border-[#E4DDE6] hover-lift group"
             >
-              <div className="relative h-52 bg-[#DFD3E8] overflow-hidden">
+              <div className="relative h-52 bg-[#EDE7F3] overflow-hidden">
                 <ImageWithFallback
                   src={promo.image}
                   alt={promo.title}
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#29323A]/50 to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#302638]/50 to-transparent" />
                 <div className="absolute top-3 left-3">
                   <DiscountBadge text={promo.discount} />
                 </div>
@@ -1118,14 +1058,14 @@ function PromotionsPage({
                 </div>
               </div>
               <div className="p-4">
-                <p className="text-[#6E5B7D] text-xs font-medium mb-1">{promo.storeName}</p>
-                <h3 className="font-bold text-[#29323A] text-sm mb-2 line-clamp-2">{promo.title}</h3>
-                <p className="text-[#6E5B7D] text-xs mb-3 line-clamp-2">{promo.description}</p>
+                <p className="text-[#62586B] text-xs font-medium mb-1">{promo.storeName}</p>
+                <h3 className="font-bold text-[#302638] text-sm mb-2 line-clamp-2">{promo.title}</h3>
+                <p className="text-[#62586B] text-xs mb-3 line-clamp-2">{promo.description}</p>
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-[#8B6FB3] font-medium">
-                    Vigente: {promo.validUntil}
+                  <span className="text-xs text-[#62477E] font-medium">
+                    {promo.id.startsWith("demo-") ? "No canjeable · Demo" : `Vigente: ${promo.validUntil}`}
                   </span>
-                  <span className="text-xs text-[#6E5B7D] hover:text-[#8B6FB3]">Ver →</span>
+                  <span className="text-xs text-[#62586B] hover:text-[#62477E]">Ver →</span>
                 </div>
               </div>
             </button>
@@ -1148,15 +1088,15 @@ function PromotionDetailPage({
   onSelectStore: (id: string) => void;
 }) {
   return (
-    <div className="min-h-screen bg-[#E4D7F2]">
+    <div className="min-h-screen bg-[#F8F6F2]">
       <div className="max-w-4xl mx-auto px-4 py-8">
-        <button onClick={onBack} className="flex items-center gap-2 text-[#6E5B7D] hover:text-[#29323A] mb-6">
+        <button onClick={onBack} className="flex items-center gap-2 text-[#62586B] hover:text-[#302638] mb-6">
           ← Regresar a Promociones
         </button>
-        <div className="bg-[#FBF8FF] rounded-3xl overflow-hidden border border-[#CBB7DF]">
-          <div className="relative h-72 bg-[#DFD3E8]">
+        <div className="bg-[#FFFFFF] rounded-3xl overflow-hidden border border-[#E4DDE6]">
+          <div className="relative h-72 bg-[#EDE7F3]">
             <ImageWithFallback src={promo.image} alt={promo.title} className="w-full h-full object-cover" />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#29323A]/60 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#302638]/60 to-transparent" />
             <div className="absolute top-5 left-5">
               <DiscountBadge text={promo.discount} />
             </div>
@@ -1164,29 +1104,29 @@ function PromotionDetailPage({
           <div className="p-8">
             <Badge category={promo.category} />
             <h1
-              className="text-3xl text-[#29323A] mt-3 mb-2"
+              className="text-3xl text-[#302638] mt-3 mb-2"
               style={{ fontFamily: "var(--font-display)" }}
             >
               {promo.title}
             </h1>
-            <p className="text-[#6E5B7D] text-base leading-relaxed mb-6">{promo.description}</p>
+            <p className="text-[#62586B] text-base leading-relaxed mb-6">{promo.description}</p>
             <div className="grid sm:grid-cols-2 gap-4 mb-6">
-              <div className="bg-[#E8DDF0] rounded-xl p-4">
-                <p className="text-xs text-[#6E5B7D] mb-1">Tienda</p>
-                <p className="font-bold text-[#29323A]">{promo.storeName}</p>
+              <div className="bg-[#F1EBF5] rounded-xl p-4">
+                <p className="text-xs text-[#62586B] mb-1">Tienda</p>
+                <p className="font-bold text-[#302638]">{promo.storeName}</p>
               </div>
-              <div className="bg-[#E8DDF0] rounded-xl p-4">
-                <p className="text-xs text-[#6E5B7D] mb-1">Vigencia</p>
-                <p className="font-bold text-[#29323A]">Hasta el {promo.validUntil}</p>
+              <div className="bg-[#F1EBF5] rounded-xl p-4">
+                <p className="text-xs text-[#62586B] mb-1">Vigencia</p>
+                <p className="font-bold text-[#302638]">{promo.id.startsWith("demo-") ? "No aplica · Demo" : `Hasta el ${promo.validUntil}`}</p>
               </div>
             </div>
-            <div className="border-t border-[#CBB7DF] pt-5 mb-6">
-              <p className="text-xs font-semibold text-[#6E5B7D] mb-2 uppercase tracking-wide">Términos y Condiciones</p>
-              <p className="text-sm text-[#6E5B7D]">{promo.terms}</p>
+            <div className="border-t border-[#E4DDE6] pt-5 mb-6">
+              <p className="text-xs font-semibold text-[#62586B] mb-2 uppercase tracking-wide">Términos y Condiciones</p>
+              <p className="text-sm text-[#62586B]">{promo.terms}</p>
             </div>
             <button
               onClick={() => onSelectStore(promo.storeId)}
-              className="w-full bg-[#8B6FB3] text-[#FDF8FF] font-semibold py-4 rounded-xl hover:bg-[#755B9D] transition-colors"
+              className="w-full bg-[#62477E] text-[#FDF8FF] font-semibold py-4 rounded-xl hover:bg-[#49335F] transition-colors"
             >
               Ver Tienda: {promo.storeName}
             </button>
@@ -1197,316 +1137,33 @@ function PromotionDetailPage({
   );
 }
 
-function MallMapPage({
-  onSelectStore,
-}: {
-  onSelectStore: (id: string) => void;
-}) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
-  const [filterCat, setFilterCat] = useState<Category | "all">("all");
-  const [activeFloor, setActiveFloor] = useState<"baja" | "alta">("baja");
-
-  const floorBajaStores = stores.filter((s) => s.floor === "Planta Baja");
-  const floorAltaStores = stores.filter((s) => s.floor === "Planta Alta");
-  const currentFloorStores = activeFloor === "baja" ? floorBajaStores : floorAltaStores;
-
-  const displayStores = currentFloorStores.filter((s) => {
-    const matchSearch = !search || s.name.toLowerCase().includes(search.toLowerCase());
-    const matchCat = filterCat === "all" || s.category === filterCat;
-    return matchSearch && matchCat;
-  });
-
-  const selectedStore = selectedId ? stores.find((s) => s.id === selectedId) : null;
-
-  const handleSelect = (id: string) => {
-    setSelectedId(id === selectedId ? null : id);
-  };
-
-  // Map zones for Planta Baja
-  const bajazones = [
-    // North row
-    { id: "samsung", x: 120, y: 60, w: 110, h: 70, label: "Samsung Store" },
-    { id: "liverpool", x: 260, y: 60, w: 110, h: 70, label: "Liverpool" },
-    { id: "walmart", x: 400, y: 60, w: 110, h: 70, label: "Walmart" },
-    { id: "sears", x: 540, y: 60, w: 110, h: 70, label: "Sears" },
-    // West col
-    { id: "mac", x: 40, y: 180, w: 60, h: 90, label: "MAC" },
-    // East col
-    { id: "pullbear", x: 700, y: 180, w: 60, h: 90, label: "Pull&Bear" },
-    // South row food court area
-    { id: "zara", x: 120, y: 370, w: 110, h: 60, label: "Zara" },
-    { id: "hm", x: 260, y: 370, w: 110, h: 60, label: "H&M" },
-    { id: "nike", x: 400, y: 370, w: 110, h: 60, label: "Nike" },
-    { id: "cinepolis", x: 540, y: 370, w: 110, h: 60, label: "Cinépolis" },
-  ];
-
-  const altaZones = [
-    { id: "zara", x: 120, y: 60, w: 110, h: 70, label: "Zara" },
-    { id: "hm", x: 260, y: 60, w: 110, h: 70, label: "H&M" },
-    { id: "pullbear", x: 400, y: 60, w: 110, h: 70, label: "Pull&Bear" },
-    { id: "nike", x: 540, y: 60, w: 110, h: 70, label: "Nike" },
-    { id: "cinepolis", x: 120, y: 370, w: 240, h: 60, label: "Cinépolis VIP" },
-    { id: "mac", x: 400, y: 370, w: 110, h: 60, label: "MAC Cosmetics" },
-    { id: "samsung", x: 540, y: 370, w: 110, h: 60, label: "Samsung" },
-  ];
-
-  const zones = activeFloor === "baja" ? bajazones : altaZones;
-
-  return (
-    <div className="min-h-screen bg-[#E4D7F2]">
-      <div className="bg-[#FBF8FF] border-b border-[#CBB7DF]">
-        <div className="max-w-7xl mx-auto px-4 py-10">
-          <h1
-            className="text-4xl text-[#29323A] mb-2"
-            style={{ fontFamily: "var(--font-display)" }}
-          >
-            Mapa de Parque Tezontle
-          </h1>
-          <p className="text-[#6E5B7D]">Encuentra la ubicación de cada tienda en el mall</p>
-        </div>
-      </div>
-
-      <div className="max-w-7xl mx-auto px-4 py-8">
-        <div className="grid lg:grid-cols-4 gap-6">
-          {/* Sidebar */}
-          <div className="lg:col-span-1 space-y-4">
-            <SearchBar value={search} onChange={setSearch} placeholder="Buscar local..." />
-            <select
-              value={filterCat}
-              onChange={(e) => setFilterCat(e.target.value as typeof filterCat)}
-              className="w-full px-4 py-3 rounded-xl border border-[#CBB7DF] text-sm text-[#4B3568] bg-[#FBF8FF] focus:outline-none focus:border-[#8B6FB3]"
-            >
-              <option value="all">Todas las categorías</option>
-              {(["moda", "tecnologia", "entretenimiento", "belleza", "supermercado", "hogar"] as Category[]).map((c) => (
-                <option key={c} value={c}>{categoryLabels[c]}</option>
-              ))}
-            </select>
-
-            <div className="space-y-1 max-h-64 overflow-y-auto pr-1">
-              {displayStores.map((s) => (
-                <button
-                  key={s.id}
-                  onClick={() => handleSelect(s.id)}
-                  className={`w-full text-left px-3 py-2.5 rounded-xl text-sm transition-colors flex items-center gap-2 ${
-                    selectedId === s.id
-                      ? "bg-[#8B6FB3] text-[#FDF8FF]"
-                      : "hover:bg-[#E8DDF0] text-[#4B3568]"
-                  }`}
-                >
-                  <span>{categoryIcons[s.category]}</span>
-                  <div className="min-w-0">
-                    <p className="font-semibold truncate">{s.name}</p>
-                    <p className={`text-xs truncate ${selectedId === s.id ? "text-[#FDF8FF]/70" : "text-[#6E5B7D]"}`}>
-                      {s.local}
-                    </p>
-                  </div>
-                </button>
-              ))}
-            </div>
-
-            {selectedStore && (
-              <div className="bg-[#FBF8FF] border border-[#CBB7DF] rounded-2xl p-4 animate-fade-in">
-                <Badge category={selectedStore.category} small />
-                <h3 className="font-bold text-[#29323A] mt-2 mb-1">{selectedStore.name}</h3>
-                <p className="text-xs text-[#6E5B7D] mb-1">📍 {selectedStore.local}</p>
-                <p className="text-xs text-[#6E5B7D] mb-3">🕐 {selectedStore.hours}</p>
-                <button
-                  onClick={() => onSelectStore(selectedStore.id)}
-                  className="w-full bg-[#8B6FB3] text-[#FDF8FF] text-sm font-semibold py-2.5 rounded-xl hover:bg-[#755B9D] transition-colors"
-                >
-                  Ver Detalles
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Map */}
-          <div className="lg:col-span-3">
-            {/* Floor selector */}
-            <div className="flex gap-2 mb-4">
-              {(["baja", "alta"] as const).map((f) => (
-                <button
-                  key={f}
-                  onClick={() => { setActiveFloor(f); setSelectedId(null); }}
-                  className={`px-5 py-2 rounded-xl text-sm font-semibold transition-colors border ${
-                    activeFloor === f
-                      ? "bg-[#8B6FB3] text-[#FDF8FF] border-[#8B6FB3]"
-                      : "bg-[#FBF8FF] text-[#4B3568] border-[#CBB7DF] hover:border-[#8B6FB3]/50"
-                  }`}
-                >
-                  {f === "baja" ? "Planta Baja" : "Planta Alta"}
-                </button>
-              ))}
-            </div>
-
-            <div className="bg-[#FBF8FF] rounded-2xl border border-[#CBB7DF] overflow-hidden">
-              <svg
-                viewBox="0 0 800 480"
-                className="w-full"
-                style={{ fontFamily: "var(--font-sans)" }}
-              >
-                {/* Background */}
-                <rect x="0" y="0" width="800" height="480" fill="#F5F0EB" />
--
-                {/* Mall outer boundary */}
-                <rect x="30" y="30" width="740" height="420" rx="12" fill="#EDE5DC" stroke="#6E7478" strokeWidth="2" />
-
-                {/* Corridors */}
-                <rect x="100" y="150" width="600" height="30" fill="#D9D0C4" rx="4" />
-                <rect x="100" y="300" width="600" height="30" fill="#D9D0C4" rx="4" />
-                <rect x="100" y="150" width="30" height="180" fill="#D9D0C4" rx="4" />
-                <rect x="670" y="150" width="30" height="180" fill="#D9D0C4" rx="4" />
-
-                {/* Central atrium */}
-                <rect x="250" y="195" width="300" height="90" rx="8" fill="#E8E0D8" stroke="#6E7478" strokeWidth="1.5" strokeDasharray="4,2" />
-                <text x="400" y="232" textAnchor="middle" fill="#6B6A67" fontSize="11" fontWeight="600">ATRIO CENTRAL</text>
-                <text x="400" y="248" textAnchor="middle" fill="#6B6A67" fontSize="9">Área de descanso y exhibiciones</text>
-
-                {/* Entrances */}
-                {[
-                  { x: 370, y: 30, w: 60, label: "ENTRADA NORTE" },
-                  { x: 370, y: 422, w: 60, label: "ENTRADA SUR" },
-                  { x: 30, y: 215, w: 0, label: "ENTRADA\nOESTE", rot: true },
-                  { x: 740, y: 215, w: 0, label: "ENTRADA\nESTE", rot: true },
-                ].map((e, i) => (
-                  <g key={i}>
-                    {i < 2 ? (
-                      <>
-                        <rect x={e.x} y={e.y} width={60} height={20} rx="4" fill="#8B6FB3" />
-                        <text x={e.x + 30} y={e.y + 14} textAnchor="middle" fill="white" fontSize="7" fontWeight="700">
-                          {e.label}
-                        </text>
-                      </>
-                    ) : (
-                      <>
-                        <rect
-                          x={i === 2 ? 30 : 740}
-                          y={215}
-                          width={20}
-                          height={50}
-                          rx="4"
-                          fill="#8B6FB3"
-                        />
-                        <text
-                          x={i === 2 ? 40 : 750}
-                          y={235}
-                          textAnchor="middle"
-                          fill="white"
-                          fontSize="6"
-                          fontWeight="700"
-                          transform={`rotate(-90, ${i === 2 ? 40 : 750}, 240)`}
-                        >
-                          {e.label?.replace("\n", " ")}
-                        </text>
-                      </>
-                    )}
-                  </g>
-                ))}
-
-                {/* Store zones */}
-                {zones.map((zone) => {
-                  const store = stores.find((s) => s.id === zone.id);
-                  const isSelected = selectedId === zone.id;
-                  const isHighlighted =
-                    displayStores.some((s) => s.id === zone.id) &&
-                    (filterCat !== "all" || search);
-                  const isFiltered =
-                    filterCat !== "all" || search
-                      ? !displayStores.some((s) => s.id === zone.id)
-                      : false;
-                  const color = store ? categoryColors[store.category] : "#6B6A67";
-
-                  return (
-                    <g key={zone.id} onClick={() => handleSelect(zone.id)} className="map-store cursor-pointer" style={{ cursor: "pointer" }}>
-                      <rect
-                        x={zone.x}
-                        y={zone.y}
-                        width={zone.w}
-                        height={zone.h}
-                        rx="6"
-                        fill={isSelected ? color : color + "25"}
-                        stroke={isSelected ? color : color + "80"}
-                        strokeWidth={isSelected ? 2.5 : 1.5}
-                        opacity={isFiltered ? 0.3 : 1}
-                      />
-                      {isSelected && (
-                        <rect
-                          x={zone.x - 3}
-                          y={zone.y - 3}
-                          width={zone.w + 6}
-                          height={zone.h + 6}
-                          rx="8"
-                          fill="none"
-                          stroke={color}
-                          strokeWidth="2"
-                          opacity="0.4"
-                          strokeDasharray="4,2"
-                        />
-                      )}
-                      <text
-                        x={zone.x + zone.w / 2}
-                        y={zone.y + zone.h / 2 - 4}
-                        textAnchor="middle"
-                        fill={isSelected ? "white" : color}
-                        fontSize="9"
-                        fontWeight="700"
-                      >
-                        {zone.label.length > 12 ? zone.label.slice(0, 12) + "…" : zone.label}
-                      </text>
-                      {store && (
-                        <text
-                          x={zone.x + zone.w / 2}
-                          y={zone.y + zone.h / 2 + 9}
-                          textAnchor="middle"
-                          fill={isSelected ? "white" : "#6B6A67"}
-                          fontSize="7"
-                        >
-                          {store.local}
-                        </text>
-                      )}
-                    </g>
-                  );
-                })}
-
-                {/* Legend */}
-                <g transform="translate(30, 435)">
-                  <text x="0" y="10" fill="#6B6A67" fontSize="8" fontWeight="600">
-                    LEYENDA:
-                  </text>
-                  {(["moda", "tecnologia", "entretenimiento", "belleza"] as Category[]).map(
-                    (c, i) => (
-                      <g key={c} transform={`translate(${60 + i * 120}, 0)`}>
-                        <rect x="0" y="0" width="10" height="10" rx="2" fill={categoryColors[c]} />
-                        <text x="13" y="9" fill="#6B6A67" fontSize="8">
-                          {categoryLabels[c]}
-                        </text>
-                      </g>
-                    )
-                  )}
-                </g>
-              </svg>
-            </div>
-
-            <p className="text-xs text-[#6E5B7D] text-center mt-3 italic">
-              * Mapa conceptual representativo. Datos de demostración.
-            </p>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
+function MallMapPage({onSelectStore, initialId}: {onSelectStore:(id:string)=>void; initialId?:string}) {
+ const levels: Store["floor"][] = ["Sótano 1", "Planta Baja", "Primer Nivel", "Segundo Nivel"];
+ const entries=[...stores.map(x=>({...x,kind:"Tienda"})),...restaurants.map(x=>({...x,kind:"Restaurante"})),...services.map(x=>({...x,kind:"Servicio"}))];
+ const [floor,setFloor]=useState(entries.find(x=>x.id===initialId)?.floor ?? "Planta Baja");
+ const [search,setSearch]=useState(""); const [selected,setSelected]=useState(initialId??""); const [zoom,setZoom]=useState(1);
+ const idx=levels.indexOf(floor); const positions=anchors[idx]||{};
+ const norm=(v:string)=>v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+ const matches=entries.filter(x=>norm(x.name).includes(norm(search))); const visible=matches.filter(x=>x.floor===floor); const current=entries.find(x=>x.id===selected&&x.floor===floor);
+ const blocks: {name:string; points:string; x:number;y:number}[] = idx===0 ? [
+ {name:"SEARS",points:"65,120 175,55 275,115 165,185",x:165,y:120},{name:"LIVERPOOL",points:"790,205 925,205 990,395 850,395",x:891,y:290},{name:"SMART FIT",points:"750,290 810,290 835,360 775,360",x:793,y:325}
+ ] : [
+ {name:idx===3?"CINEMEX":"SEARS",points:"85,120 195,55 300,115 190,185",x:193,y:120},
+ {name:"H&M",points:"270,135 320,105 440,175 390,205",x:352,y:157},
+ {name:"LIVERPOOL",points:"790,190 940,190 995,355 845,355",x:892,y:270},
+ ...(idx===1?[{name:"SANBORNS",points:"105,270 185,220 300,285 215,345",x:202,y:280}]:idx===2?[{name:"CHEDRAUI",points:"105,270 185,220 300,285 215,345",x:202,y:280},{name:"ZARA",points:"250,205 300,175 405,235 405,295 350,270",x:335,y:231}]:[{name:"¡RECÓRCHOLIS!",points:"480,285 650,295 650,350 470,340",x:560,y:319}])];
+ const neutral=idx===0?[]:["65,235 130,195 155,210 90,250","190,190 250,155 270,170 210,205","440,180 570,205 570,235 420,215","585,205 770,205 780,240 585,240","470,250 650,255 650,280 470,275","675,255 760,255 785,340 690,335",...(idx===3?["105,270 165,240 235,280 175,315","245,245 280,225 420,300 385,320"]:[])];
+ return <div className="redesign-shell"><div className="redesign-kicker">ORIENTACIÓN · PARQUE TEZONTLE</div><h1 className="redesign-title">Encuentra tu destino</h1><p className="text-sm text-[#62586B] mb-5">Explora los cuatro niveles del centro comercial.</p><div className="map-tabs">{[...levels].reverse().map(f=><button key={f} aria-pressed={floor===f} onClick={()=>{setFloor(f);setSelected("");setZoom(1)}}>{f}</button>)}</div><SearchBar value={search} onChange={setSearch} placeholder="Busca una tienda, restaurante o servicio"/>{search.trim()&&<div className="map-tabs mt-3">{levels.map(f=><button key={f} onClick={()=>{setFloor(f);setSelected("");setZoom(1)}}>{f} · {matches.filter(x=>x.floor===f).length}</button>)}</div>}
+ <div className="map-layout"><section className="map-panel"><div className="map-toolbar"><strong>{floor}</strong><div><button aria-label="Alejar" onClick={()=>setZoom(z=>Math.max(1,z-.25))}>−</button> {Math.round(zoom*100)}% <button aria-label="Acercar" onClick={()=>setZoom(z=>Math.min(2.5,z+.25))}>+</button><button onClick={()=>setZoom(1)}>Restablecer</button></div></div><div className="map-scroll"><svg viewBox="0 0 1040 450" style={{width:`${zoom*100}%`,minWidth:520}} role="group" aria-label={`Plano esquemático ${floor}`}><path d="M45 140 L195 40 L440 180 Q510 205 585 190 L950 175 L1010 390 L840 410 L390 390 L300 345 L220 395 L30 270 L110 215 Z" fill="#b7a6c8" transform="translate(0 12)"/><path d="M45 140 L195 40 L440 180 Q510 205 585 190 L950 175 L1010 390 L840 410 L390 390 L300 345 L220 395 L30 270 L110 215 Z" fill="#f1eadc" stroke="#cbbba2" strokeWidth="2"/>{neutral.map((points)=><g key={points}><polygon points={points} fill="#a89bb6" transform="translate(0 7)"/><polygon points={points} fill="#ded5e7" stroke="#b6a6c5"/></g>)}{blocks.map(b=>{const entry=visible.find(x=>norm(x.name)===norm(b.name));const active=!!current&&norm(current.name)===norm(b.name);return <g key={b.name} role={entry?"button":undefined} tabIndex={entry?0:undefined} aria-label={b.name} onClick={()=>entry&&setSelected(entry.id)} onKeyDown={e=>{if(entry&&(e.key==="Enter"||e.key===" ")){e.preventDefault();setSelected(entry.id)}}} style={{cursor:entry?"pointer":"default"}}><polygon points={b.points} fill="#49335f" transform="translate(0 9)"/><polygon points={b.points} fill={active?"#b38a43":"#765a91"} stroke="#fff" strokeWidth="1.5"/><text x={b.x} y={b.y} textAnchor="middle" fill="white" fontSize="13" fontWeight="700">{b.name}</text></g>})}</svg></div><p className="map-note">Plano esquemático propio basado en las referencias proporcionadas. No está a escala ni permite navegación física. Las áreas sin nombre no tienen asignación verificada.</p></section><aside className="map-panel map-directory"><h2>En este nivel <span>{visible.length}</span></h2>{current&&<div className="map-selection"><strong>{current.name}</strong><p>{current.floor} · {current.kind}</p><p>{positions[current.name]?"Identificado en el plano":"Consulta la ubicación en el directorio oficial"}</p>{current.kind==="Tienda"&&<button className="redesign-action" onClick={()=>onSelectStore(current.id)}>Ver ficha</button>}</div>}<div className="map-list">{visible.sort((a,b)=>a.name.localeCompare(b.name)).map(x=><button key={x.id} aria-pressed={selected===x.id} onClick={()=>setSelected(x.id)}><span>{x.name}</span><small>{positions[x.name]?"En plano":x.kind}</small></button>)}{!visible.length&&<p>No hay coincidencias en este nivel.</p>}</div></aside></div></div>;
 }
 
-// ─── Locales Page ─────────────────────────────────────────────────────────────
-
 function LocalesPage({
-  onSelectLocal,
+  onSelectLocal, onContact,
 }: {
-  onSelectLocal: (id: string) => void;
+  onSelectLocal: (id: string) => void; onContact:()=>void;
 }) {
   const [filter, setFilter] = useState<"all" | "disponible">("all");
-  const [floorFilter, setFloorFilter] = useState<"all" | "Planta Baja" | "Planta Alta">("all");
+  const [floorFilter, setFloorFilter] = useState<"all" | Store["floor"]>("all");
 
   const filtered = localSpaces.filter((l) => {
     const matchStatus = filter === "all" || l.status === "disponible";
@@ -1515,10 +1172,10 @@ function LocalesPage({
   });
 
   return (
-    <div className="min-h-screen bg-[#E4D7F2]">
-      <div className="bg-[#29323A] text-[#FDF8FF]">
+    <div className="min-h-screen bg-[#F8F6F2]">
+      <div className="bg-[#302638] text-[#FDF8FF]">
         <div className="max-w-7xl mx-auto px-4 py-14">
-          <p className="text-[#A892C9] text-sm font-semibold uppercase tracking-widest mb-3">
+          <p className="text-[#D8BD89] text-sm font-semibold uppercase tracking-widest mb-3">
             Oportunidades Comerciales
           </p>
           <h1
@@ -1528,7 +1185,6 @@ function LocalesPage({
             Locales Disponibles
           </h1>
           <p className="text-[#FDF8FF]/70 text-lg max-w-2xl">
-            Encuentra el espacio ideal para tu negocio en uno de los centros comerciales más concurridos de la CDMX.
           </p>
         </div>
       </div>
@@ -1541,8 +1197,8 @@ function LocalesPage({
               onClick={() => setFilter(f)}
               className={`px-4 py-2 rounded-xl text-sm font-semibold border transition-colors ${
                 filter === f
-                  ? "bg-[#8B6FB3] text-[#FDF8FF] border-[#8B6FB3]"
-                  : "bg-[#FBF8FF] text-[#4B3568] border-[#CBB7DF] hover:border-[#8B6FB3]/50"
+                  ? "bg-[#62477E] text-[#FDF8FF] border-[#62477E]"
+                  : "bg-[#FFFFFF] text-[#4B3568] border-[#E4DDE6] hover:border-[#62477E]/50"
               }`}
             >
               {f === "all" ? "Todos los Locales" : "Solo Disponibles"}
@@ -1551,55 +1207,55 @@ function LocalesPage({
           <select
             value={floorFilter}
             onChange={(e) => setFloorFilter(e.target.value as typeof floorFilter)}
-            className="px-4 py-2 rounded-xl border border-[#CBB7DF] text-sm text-[#4B3568] bg-[#FBF8FF] focus:outline-none focus:border-[#8B6FB3]"
+            className="px-4 py-2 rounded-xl border border-[#E4DDE6] text-sm text-[#4B3568] bg-[#FFFFFF] focus:outline-none focus:border-[#62477E]"
           >
             <option value="all">Todos los niveles</option>
             <option value="Planta Baja">Planta Baja</option>
-            <option value="Planta Alta">Planta Alta</option>
+            <option value="Sótano 1">Sótano 1</option><option value="Primer Nivel">Primer Nivel</option><option value="Segundo Nivel">Segundo Nivel</option>
           </select>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          <AddNewCard label="local" description="Registra un nuevo espacio comercial disponible." />
+          {!filtered.length&&<section className="leasing-empty"><span className="redesign-kicker">ESPACIOS COMERCIALES</span><h2>Tu próximo negocio empieza aquí</h2><p>No hay locales publicados para esta selección. Solicita información sobre disponibilidad y condiciones de arrendamiento.</p><button className="redesign-action" onClick={onContact}>Solicitar información →</button></section>}
           {filtered.map((local) => (
             <button
               key={local.id}
               onClick={() => onSelectLocal(local.id)}
-              className="text-left bg-[#FBF8FF] rounded-2xl overflow-hidden border border-[#CBB7DF] hover-lift group"
+              className="text-left bg-[#FFFFFF] rounded-2xl overflow-hidden border border-[#E4DDE6] hover-lift group"
             >
-              <div className="relative h-52 bg-[#DFD3E8] overflow-hidden">
+              <div className="relative h-52 bg-[#EDE7F3] overflow-hidden">
                 <ImageWithFallback
                   src={local.image}
                   alt={`Local ${local.code}`}
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                 />
                 <div className="absolute top-3 left-3">
-                  <StatusBadge status={local.status} />
+                  {local.id.startsWith("demo-") ? <span className="demo-label">Disponibilidad no confirmada</span> : <StatusBadge status={local.status} />}
                 </div>
-                <div className="absolute top-3 right-3 bg-[#29323A]/80 backdrop-blur-sm text-[#FDF8FF] text-xs font-bold px-3 py-1 rounded-full">
+                <div className="absolute top-3 right-3 bg-[#302638]/80 backdrop-blur-sm text-[#FDF8FF] text-xs font-bold px-3 py-1 rounded-full">
                   Local {local.code}
                 </div>
               </div>
               <div className="p-5">
                 <div className="flex items-center justify-between mb-3">
                   <div>
-                    <p className="font-bold text-[#29323A] text-lg">{local.area} m²</p>
-                    <p className="text-[#6E5B7D] text-xs">{local.dimensions}</p>
+                    <p className="font-bold text-[#302638] text-lg">{local.area} m²</p>
+                    <p className="text-[#62586B] text-xs">{local.dimensions}</p>
                   </div>
                   <div className="text-right">
-                    <p className="text-[#8B6FB3] font-bold text-sm">{local.price}</p>
-                    <p className="text-[#6E5B7D] text-xs">{local.floor}</p>
+                    <p className="text-[#62477E] font-bold text-sm">{local.price}</p>
+                    <p className="text-[#62586B] text-xs">{local.floor}</p>
                   </div>
                 </div>
-                <p className="text-[#6E5B7D] text-xs mb-3">📍 {local.zone}</p>
+                <p className="text-[#62586B] text-xs mb-3">📍 {local.zone}</p>
                 <div className="flex flex-wrap gap-1">
                   {local.features.slice(0, 2).map((f) => (
-                    <span key={f} className="text-xs bg-[#E8DDF0] text-[#A79A88] px-2 py-0.5 rounded-full">
+                    <span key={f} className="text-xs bg-[#F1EBF5] text-[#A79A88] px-2 py-0.5 rounded-full">
                       {f}
                     </span>
                   ))}
                   {local.features.length > 2 && (
-                    <span className="text-xs text-[#6E5B7D]">+{local.features.length - 2} más</span>
+                    <span className="text-xs text-[#62586B]">+{local.features.length - 2} más</span>
                   )}
                 </div>
               </div>
@@ -1643,15 +1299,15 @@ function LocalDetailPage({
   };
 
   return (
-    <div className="min-h-screen bg-[#E4D7F2]">
+    <div className="min-h-screen bg-[#F8F6F2]">
       <div className="max-w-7xl mx-auto px-4 py-8">
-        <button onClick={onBack} className="flex items-center gap-2 text-[#6E5B7D] hover:text-[#29323A] mb-6">
+        <button onClick={onBack} className="flex items-center gap-2 text-[#62586B] hover:text-[#302638] mb-6">
           ← Regresar a Locales
         </button>
 
         <div className="grid lg:grid-cols-2 gap-10">
           <div>
-            <div className="rounded-2xl overflow-hidden bg-[#DFD3E8] h-80 mb-3">
+            <div className="rounded-2xl overflow-hidden bg-[#EDE7F3] h-80 mb-3">
               <ImageWithFallback
                 src={allImages[activeImage]}
                 alt={`Local ${local.code}`}
@@ -1665,7 +1321,7 @@ function LocalDetailPage({
                     key={i}
                     onClick={() => setActiveImage(i)}
                     className={`w-20 h-16 rounded-xl overflow-hidden shrink-0 border-2 transition-all ${
-                      i === activeImage ? "border-[#8B6FB3]" : "border-transparent"
+                      i === activeImage ? "border-[#62477E]" : "border-transparent"
                     }`}
                   >
                     <ImageWithFallback src={img} alt="" className="w-full h-full object-cover" />
@@ -1674,8 +1330,8 @@ function LocalDetailPage({
               </div>
             )}
 
-            <div className="bg-[#FBF8FF] rounded-2xl border border-[#CBB7DF] p-5 mt-5">
-              <h3 className="font-bold text-[#29323A] mb-4">Información Comercial</h3>
+            <div className="bg-[#FFFFFF] rounded-2xl border border-[#E4DDE6] p-5 mt-5">
+              <h3 className="font-bold text-[#302638] mb-4">Información Comercial</h3>
               <div className="grid grid-cols-2 gap-4">
                 {[
                   { label: "ID Local", value: local.code },
@@ -1683,58 +1339,58 @@ function LocalDetailPage({
                   { label: "Dimensiones", value: local.dimensions },
                   { label: "Nivel", value: local.floor },
                   { label: "Zona", value: local.zone },
-                  { label: "Estado", value: local.status === "disponible" ? "✅ Disponible" : "🔶 En Negociación" },
+                  { label: "Estado", value: local.id.startsWith("demo-") ? "Disponibilidad no confirmada" : local.status === "disponible" ? "Disponible" : "En Negociación" },
                 ].map((item) => (
                   <div key={item.label}>
-                    <p className="text-xs text-[#6E5B7D] mb-0.5">{item.label}</p>
-                    <p className="text-sm font-semibold text-[#29323A]">{item.value}</p>
+                    <p className="text-xs text-[#62586B] mb-0.5">{item.label}</p>
+                    <p className="text-sm font-semibold text-[#302638]">{item.value}</p>
                   </div>
                 ))}
               </div>
               <div className="mt-4">
-                <p className="text-xs text-[#6E5B7D] mb-2">Características</p>
+                <p className="text-xs text-[#62586B] mb-2">Características</p>
                 <div className="flex flex-wrap gap-2">
                   {local.features.map((f) => (
-                    <span key={f} className="text-xs bg-[#E8DDF0] text-[#A79A88] px-3 py-1 rounded-full">
+                    <span key={f} className="text-xs bg-[#F1EBF5] text-[#A79A88] px-3 py-1 rounded-full">
                       ✓ {f}
                     </span>
                   ))}
                 </div>
               </div>
-              <div className="mt-4 p-3 bg-[#8B6FB3]/5 border border-[#8B6FB3]/20 rounded-xl">
-                <p className="text-xs text-[#6E5B7D] mb-1">Precio estimado</p>
-                <p className="font-bold text-[#8B6FB3] text-lg">{local.price}</p>
-                <p className="text-xs text-[#6E5B7D] italic">*Datos de demostración</p>
+              <div className="mt-4 p-3 bg-[#62477E]/5 border border-[#62477E]/20 rounded-xl">
+                <p className="text-xs text-[#62586B] mb-1">Precio estimado</p>
+                <p className="font-bold text-[#62477E] text-lg">{local.price}</p>
+                <p className="text-xs text-[#62586B] italic">*Datos de demostración</p>
               </div>
             </div>
           </div>
 
           <div>
             <div className="flex items-center gap-3 mb-4">
-              <StatusBadge status={local.status} />
-              <span className="text-[#6E5B7D] text-sm">Local {local.code}</span>
+              {local.id.startsWith("demo-") ? <span className="demo-label">Disponibilidad no confirmada</span> : <StatusBadge status={local.status} />}
+              <span className="text-[#62586B] text-sm">Local {local.code}</span>
             </div>
             <h1
-              className="text-3xl text-[#29323A] mb-3"
+              className="text-3xl text-[#302638] mb-3"
               style={{ fontFamily: "var(--font-display)" }}
             >
               Local Comercial {local.area} m²
             </h1>
-            <p className="text-[#6E5B7D] leading-relaxed mb-6">{local.description}</p>
+            <p className="text-[#62586B] leading-relaxed mb-6">{local.description}</p>
 
             {!isLoggedIn ? (
-              <div className="bg-[#FBF8FF] rounded-2xl border border-[#CBB7DF] p-7 shadow-xl">
-                <div className="w-12 h-12 rounded-2xl bg-[#8B6FB3]/15 text-[#8B6FB3] grid place-items-center text-2xl mb-4">🔐</div>
-                <h3 className="text-2xl text-[#29323A] mb-2" style={{ fontFamily: "var(--font-display)" }}>
+              <div className="bg-[#FFFFFF] rounded-2xl border border-[#E4DDE6] p-7 shadow-xl">
+                <div className="w-12 h-12 rounded-2xl bg-[#62477E]/15 text-[#62477E] grid place-items-center text-2xl mb-4">🔐</div>
+                <h3 className="text-2xl text-[#302638] mb-2" style={{ fontFamily: "var(--font-display)" }}>
                   Inicia sesión para rentar
                 </h3>
-                <p className="text-[#6E5B7D] leading-relaxed mb-5">
+                <p className="text-[#62586B] leading-relaxed mb-5">
                   Para solicitar este local necesitamos identificarte. Puedes iniciar sesión o crear tu cuenta gratis.
                 </p>
                 <button
                   type="button"
                   onClick={onLogin}
-                  className="w-full bg-[#8B6FB3] text-[#29323A] font-bold py-3.5 rounded-xl hover:bg-[#A892C9] transition-colors"
+                  className="w-full bg-[#62477E] text-[#302638] font-bold py-3.5 rounded-xl hover:bg-[#D8BD89] transition-colors"
                 >
                   Iniciar sesión
                 </button>
@@ -1749,9 +1405,9 @@ function LocalDetailPage({
                 <p className="text-[#5E9E7A] text-xs mt-3 italic">*Datos de demostración — No se enviará ningún correo real.</p>
               </div>
             ) : (
-              <div className="bg-[#FBF8FF] rounded-2xl border border-[#CBB7DF] p-6">
+              <div className="bg-[#FFFFFF] rounded-2xl border border-[#E4DDE6] p-6">
                 <h3
-                  className="text-xl text-[#29323A] mb-5"
+                  className="text-xl text-[#302638] mb-5"
                   style={{ fontFamily: "var(--font-display)" }}
                 >
                   Solicitar Información
@@ -1765,28 +1421,28 @@ function LocalDetailPage({
                       { key: "correo", label: "Correo electrónico", type: "email", required: true },
                     ].map((field) => (
                       <div key={field.key} className={field.key === "nombre" || field.key === "correo" ? "col-span-2 sm:col-span-1" : ""}>
-                        <label className="text-xs text-[#6E5B7D] font-medium mb-1 block">
-                          {field.label} {field.required && <span className="text-[#8B6FB3]">*</span>}
+                        <label className="text-xs text-[#62586B] font-medium mb-1 block">
+                          {field.label} {field.required && <span className="text-[#62477E]">*</span>}
                         </label>
                         <input
                           type={field.type}
                           required={field.required}
                           value={(form as Record<string, string>)[field.key]}
                           onChange={(e) => setForm({ ...form, [field.key]: e.target.value })}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBB7DF] text-sm text-[#29323A] focus:outline-none focus:border-[#8B6FB3] bg-[#FBF8FF]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E4DDE6] text-sm text-[#302638] focus:outline-none focus:border-[#62477E] bg-[#FFFFFF]"
                         />
                       </div>
                     ))}
                   </div>
                   <div>
-                    <label className="text-xs text-[#6E5B7D] font-medium mb-1 block">
-                      Giro de negocio <span className="text-[#8B6FB3]">*</span>
+                    <label className="text-xs text-[#62586B] font-medium mb-1 block">
+                      Giro de negocio <span className="text-[#62477E]">*</span>
                     </label>
                     <select
                       required
                       value={form.negocio}
                       onChange={(e) => setForm({ ...form, negocio: e.target.value })}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBB7DF] text-sm text-[#29323A] focus:outline-none focus:border-[#8B6FB3] bg-[#FBF8FF]"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E4DDE6] text-sm text-[#302638] focus:outline-none focus:border-[#62477E] bg-[#FFFFFF]"
                     >
                       <option value="">Selecciona una opción</option>
                       {["Moda y Ropa", "Restaurante/Cafetería", "Tecnología", "Belleza y Estética", "Servicios", "Hogar", "Supermercado", "Otro"].map((o) => (
@@ -1795,22 +1451,22 @@ function LocalDetailPage({
                     </select>
                   </div>
                   <div>
-                    <label className="text-xs text-[#6E5B7D] font-medium mb-1 block">Mensaje</label>
+                    <label className="text-xs text-[#62586B] font-medium mb-1 block">Mensaje</label>
                     <textarea
                       rows={3}
                       value={form.mensaje}
                       onChange={(e) => setForm({ ...form, mensaje: e.target.value })}
                       placeholder="Cuéntanos más sobre tu proyecto..."
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBB7DF] text-sm text-[#29323A] focus:outline-none focus:border-[#8B6FB3] resize-none bg-[#FBF8FF]"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E4DDE6] text-sm text-[#302638] focus:outline-none focus:border-[#62477E] resize-none bg-[#FFFFFF]"
                     />
                   </div>
                   <button
                     type="submit"
-                    className="w-full bg-[#8B6FB3] text-[#FDF8FF] font-bold py-4 rounded-xl hover:bg-[#755B9D] transition-colors"
+                    className="w-full bg-[#62477E] text-[#FDF8FF] font-bold py-4 rounded-xl hover:bg-[#49335F] transition-colors"
                   >
                     Enviar Solicitud
                   </button>
-                  <p className="text-xs text-center text-[#6E5B7D] italic">
+                  <p className="text-xs text-center text-[#62586B] italic">
                     *Prototipo de demostración — no se enviarán datos reales.
                   </p>
                 </form>
@@ -1832,11 +1488,11 @@ function RestaurantsPage() {
   );
 
   return (
-    <div className="min-h-screen bg-[#E4D7F2]">
+    <div className="min-h-screen bg-[#F8F6F2]">
       <div
         className="relative h-56 overflow-hidden"
         style={{
-          background: "linear-gradient(135deg, #29323A 60%, #8B6FB3)",
+          background: "linear-gradient(135deg, #302638 60%, #62477E)",
         }}
       >
         <ImageWithFallback
@@ -1847,7 +1503,7 @@ function RestaurantsPage() {
         <div className="relative max-w-7xl mx-auto px-4 h-full flex items-center">
           <div>
             <h1
-              className="text-4xl md:text-5xl text-[#29323A] mb-2"
+              className="text-4xl md:text-5xl text-white mb-2"
               style={{ fontFamily: "var(--font-display)" }}
             >
               Restaurantes
@@ -1865,8 +1521,8 @@ function RestaurantsPage() {
               onClick={() => setFilter(p)}
               className={`px-4 py-2 rounded-xl text-sm font-semibold border transition-colors ${
                 filter === p
-                  ? "bg-[#8B6FB3] text-[#FDF8FF] border-[#8B6FB3]"
-                  : "bg-[#FBF8FF] text-[#4B3568] border-[#CBB7DF] hover:border-[#8B6FB3]/50"
+                  ? "bg-[#62477E] text-[#FDF8FF] border-[#62477E]"
+                  : "bg-[#FFFFFF] text-[#4B3568] border-[#E4DDE6] hover:border-[#62477E]/50"
               }`}
             >
               {p === "all" ? "Todos" : p === "$" ? "$ Económico" : p === "$$" ? "$$ Medio" : "$$$ Premium"}
@@ -1874,50 +1530,7 @@ function RestaurantsPage() {
           ))}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          <AddNewCard label="restaurante" description="Agrega un nuevo restaurante al directorio." />
-          {filtered.map((r) => (
-            <div
-              key={r.id}
-              className="bg-[#FBF8FF] rounded-2xl overflow-hidden border border-[#CBB7DF] hover-lift"
-            >
-              <div className="relative h-52 bg-[#DFD3E8] overflow-hidden">
-                <ImageWithFallback
-                  src={r.image}
-                  alt={r.name}
-                  className="w-full h-full object-cover"
-                />
-                <div className="absolute top-3 right-3 bg-[#FBF8FF] rounded-full px-3 py-1 text-sm font-bold text-[#8B6FB3]">
-                  {r.priceRange}
-                </div>
-                {r.featured && (
-                  <div className="absolute top-3 left-3 bg-[#A892C9] text-[#FDF8FF] text-xs font-bold px-2.5 py-1 rounded-full">
-                    ⭐ Destacado
-                  </div>
-                )}
-              </div>
-              <div className="p-5">
-                <div className="mb-3">
-                  <h3 className="font-bold text-[#29323A] text-lg">{r.name}</h3>
-                  <p className="text-[#8B6FB3] text-xs font-medium">{r.subcategory}</p>
-                </div>
-                <p className="text-[#6E5B7D] text-sm mb-4 line-clamp-2">{r.description}</p>
-                <div className="space-y-1 text-xs text-[#6E5B7D]">
-                  <p>📍 {r.local} · {r.floor}</p>
-                  <p>🕐 {r.hours}</p>
-                  <p>📞 {r.phone}</p>
-                </div>
-                <div className="flex flex-wrap gap-1 mt-3">
-                  {r.tags.map((t) => (
-                    <span key={t} className="text-xs bg-[#E8DDF0] text-[#A79A88] px-2 py-0.5 rounded-full">
-                      {t}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
+        <div className="brand-grid">{filtered.map(r=><article className="brand-tile" key={r.id}><span className="catalog-photo"><ImageWithFallback src={r.image} alt={`Imagen ilustrativa: ${r.name}`} className="catalog-photo-img"/></span><span className="brand-meta"><strong>{r.name}</strong><small>{r.subcategory} · {r.floor}</small></span></article>)}{!filtered.length&&<p>No hay establecimientos para esta selección.</p>}</div>
       </div>
     </div>
   );
@@ -1933,16 +1546,16 @@ function ServicesPage() {
     filter === "all" ? services : services.filter((s) => s.subcategory === filter);
 
   return (
-    <div className="min-h-screen bg-[#E4D7F2]">
-      <div className="bg-[#FBF8FF] border-b border-[#CBB7DF]">
+    <div className="min-h-screen bg-[#F8F6F2]">
+      <div className="bg-[#FFFFFF] border-b border-[#E4DDE6]">
         <div className="max-w-7xl mx-auto px-4 py-10">
           <h1
-            className="text-4xl text-[#29323A] mb-2"
+            className="text-4xl text-[#302638] mb-2"
             style={{ fontFamily: "var(--font-display)" }}
           >
             Servicios
           </h1>
-          <p className="text-[#6E5B7D]">Todo lo que necesitas en un solo lugar</p>
+          <p className="text-[#62586B]">Todo lo que necesitas en un solo lugar</p>
         </div>
       </div>
 
@@ -1952,8 +1565,8 @@ function ServicesPage() {
             onClick={() => setFilter("all")}
             className={`px-4 py-2 rounded-xl text-sm font-semibold border transition-colors ${
               filter === "all"
-                ? "bg-[#8B6FB3] text-[#FDF8FF] border-[#8B6FB3]"
-                : "bg-[#FBF8FF] text-[#4B3568] border-[#CBB7DF]"
+                ? "bg-[#62477E] text-[#FDF8FF] border-[#62477E]"
+                : "bg-[#FFFFFF] text-[#4B3568] border-[#E4DDE6]"
             }`}
           >
             Todos
@@ -1964,8 +1577,8 @@ function ServicesPage() {
               onClick={() => setFilter(sub)}
               className={`px-4 py-2 rounded-xl text-sm font-semibold border transition-colors ${
                 filter === sub
-                  ? "bg-[#8B6FB3] text-[#FDF8FF] border-[#8B6FB3]"
-                  : "bg-[#FBF8FF] text-[#4B3568] border-[#CBB7DF] hover:border-[#8B6FB3]/50"
+                  ? "bg-[#62477E] text-[#FDF8FF] border-[#62477E]"
+                  : "bg-[#FFFFFF] text-[#4B3568] border-[#E4DDE6] hover:border-[#62477E]/50"
               }`}
             >
               {sub}
@@ -1973,33 +1586,7 @@ function ServicesPage() {
           ))}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          <AddNewCard label="servicio" description="Registra un nuevo servicio del centro comercial." />
-          {filtered.map((s) => (
-            <div
-              key={s.id}
-              className="bg-[#FBF8FF] rounded-2xl overflow-hidden border border-[#CBB7DF] hover-lift"
-            >
-              <div className="h-40 bg-[#DFD3E8] overflow-hidden">
-                <ImageWithFallback
-                  src={s.image}
-                  alt={s.name}
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <div className="p-4">
-                <p className="text-[#8B6FB3] text-xs font-semibold mb-1">{s.subcategory}</p>
-                <h3 className="font-bold text-[#29323A] mb-2">{s.name}</h3>
-                <p className="text-[#6E5B7D] text-xs mb-3 line-clamp-2">{s.description}</p>
-                <div className="space-y-0.5 text-xs text-[#6E5B7D]">
-                  <p>📍 {s.local} · {s.floor}</p>
-                  <p>🕐 {s.hours}</p>
-                  <p>📞 {s.phone}</p>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
+        <div className="brand-grid">{filtered.map(s=><article className="brand-tile" key={s.id}><span className="catalog-photo"><ImageWithFallback src={s.image} alt={`Imagen ilustrativa: ${s.name}`} className="catalog-photo-img"/></span><span className="brand-meta"><strong>{s.name}</strong><small>{s.subcategory} · {s.floor}</small></span></article>)}{!filtered.length&&<p>No hay establecimientos para esta selección.</p>}</div>
       </div>
     </div>
   );
@@ -2015,6 +1602,7 @@ function DirectoryPage({
   const [search, setSearch] = useState("");
   const [cat, setCat] = useState<Category | "all">("all");
 
+  const [floorFilter,setFloorFilter]=useState("all");
   const allItems = [
     ...stores.map((s) => ({ ...s, type: "Tienda" as const })),
     ...restaurants.map((r) => ({
@@ -2047,7 +1635,7 @@ function DirectoryPage({
       item.name.toLowerCase().includes(search.toLowerCase()) ||
       item.local.toLowerCase().includes(search.toLowerCase());
     const matchCat = cat === "all" || item.category === cat;
-    return matchSearch && matchCat;
+    return matchSearch && matchCat && (floorFilter === "all" || item.floor === floorFilter);
   }).sort((a, b) => a.name.localeCompare(b.name));
 
   const grouped: Record<string, typeof filtered> = {};
@@ -2058,16 +1646,16 @@ function DirectoryPage({
   });
 
   return (
-    <div className="min-h-screen bg-[#E4D7F2]">
-      <div className="bg-[#FBF8FF] border-b border-[#CBB7DF]">
+    <div className="min-h-screen bg-[#F8F6F2]">
+      <div className="bg-[#FFFFFF] border-b border-[#E4DDE6]">
         <div className="max-w-7xl mx-auto px-4 py-10">
           <h1
-            className="text-4xl text-[#29323A] mb-2"
+            className="text-4xl text-[#302638] mb-2"
             style={{ fontFamily: "var(--font-display)" }}
           >
             Directorio
           </h1>
-          <p className="text-[#6E5B7D]">Directorio completo de establecimientos de Parque Tezontle</p>
+          <p className="text-[#62586B]">Directorio completo de establecimientos de Parque Tezontle</p>
         </div>
       </div>
 
@@ -2079,25 +1667,22 @@ function DirectoryPage({
           <select
             value={cat}
             onChange={(e) => setCat(e.target.value as typeof cat)}
-            className="px-4 py-3.5 rounded-2xl border border-[#CBB7DF] text-sm text-[#4B3568] bg-[#FBF8FF] focus:outline-none focus:border-[#8B6FB3] min-w-[200px]"
+            className="px-4 py-3.5 rounded-2xl border border-[#E4DDE6] text-sm text-[#4B3568] bg-[#FFFFFF] focus:outline-none focus:border-[#62477E] min-w-[200px]"
           >
             <option value="all">Todas las categorías</option>
             {(Object.keys(categoryLabels) as Category[]).map((c) => (
               <option key={c} value={c}>{categoryLabels[c]}</option>
             ))}
-          </select>
+          </select><select aria-label="Nivel" value={floorFilter} onChange={e=>setFloorFilter(e.target.value)} className="rounded-xl border p-3 bg-white"><option value="all">Todos los niveles</option>{["Sótano 1","Planta Baja","Primer Nivel","Segundo Nivel"].map(f=><option key={f}>{f}</option>)}</select>
         </div>
 
-        <p className="text-[#6E5B7D] text-sm mb-6">{filtered.length} establecimientos</p>
+        <p className="text-[#62586B] text-sm mb-6">{filtered.length} establecimientos</p>
 
-        <div className="mb-8 max-w-sm">
-          <AddNewCard label="registro" description="Agrega un nuevo establecimiento al directorio." />
-        </div>
 
         {Object.entries(grouped).sort(([a], [b]) => a.localeCompare(b)).map(([letter, items]) => (
           <div key={letter} className="mb-8">
             <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 bg-[#8B6FB3] rounded-xl flex items-center justify-center">
+              <div className="w-10 h-10 bg-[#62477E] rounded-xl flex items-center justify-center">
                 <span className="text-[#FDF8FF] font-bold text-lg">{letter}</span>
               </div>
               <div className="flex-1 h-px bg-[#D5CCC0]" />
@@ -2107,7 +1692,7 @@ function DirectoryPage({
                 <button
                   key={item.id}
                   onClick={() => item.type === "Tienda" && onSelectStore(item.id)}
-                  className={`w-full text-left bg-[#FBF8FF] rounded-xl border border-[#CBB7DF] p-4 hover:border-[#8B6FB3]/40 transition-colors flex items-center gap-4 ${item.type !== "Tienda" ? "cursor-default" : "hover:shadow-sm"}`}
+                  className={`w-full text-left bg-[#FFFFFF] rounded-xl border border-[#E4DDE6] p-4 hover:border-[#62477E]/40 transition-colors flex items-center gap-4 ${item.type !== "Tienda" ? "cursor-default" : "hover:shadow-sm"}`}
                 >
                   <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
                     style={{ backgroundColor: categoryColors[item.category] + "18" }}>
@@ -2115,23 +1700,23 @@ function DirectoryPage({
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
-                      <p className="font-semibold text-[#29323A]">{item.name}</p>
-                      <span className="text-xs bg-[#E8DDF0] text-[#A79A88] px-2 py-0.5 rounded-full shrink-0">
+                      <p className="font-semibold text-[#302638]">{item.name}</p>
+                      <span className="text-xs bg-[#F1EBF5] text-[#A79A88] px-2 py-0.5 rounded-full shrink-0">
                         {item.type}
                       </span>
                     </div>
-                    <p className="text-xs text-[#6E5B7D] truncate">{item.description}</p>
+                    <p className="text-xs text-[#62586B] truncate">{item.description}</p>
                   </div>
                   <div className="text-right shrink-0 hidden sm:block">
-                    <p className="text-xs text-[#6E5B7D]">📍 {item.local}</p>
-                    <p className="text-xs text-[#6E5B7D]">{item.floor}</p>
+                    <p className="text-xs text-[#62586B]">📍 {item.local}</p>
+                    <p className="text-xs text-[#62586B]">{item.floor}</p>
                   </div>
                   <div className="text-right shrink-0 hidden md:block">
-                    <p className="text-xs text-[#6E5B7D]">{item.hours}</p>
-                    <p className="text-xs text-[#6E5B7D]">{item.phone}</p>
+                    <p className="text-xs text-[#62586B]">{item.hours}</p>
+                    <p className="text-xs text-[#62586B]">{item.phone}</p>
                   </div>
                   {item.type === "Tienda" && (
-                    <svg className="text-[#8B6FB3] shrink-0" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <svg className="text-[#62477E] shrink-0" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                       <path d="m9 18 6-6-6-6" />
                     </svg>
                   )}
@@ -2148,25 +1733,60 @@ function DirectoryPage({
 // ─── Contact Page ─────────────────────────────────────────────────────────────
 
 function ContactPage() {
-  const [form, setForm] = useState({ nombre: "", correo: "", asunto: "", mensaje: "" });
-  const [sent, setSent] = useState(false);
+  const [form, setForm] = useState({
+    nombre: "",
+    correo: "",
+    asunto: "",
+    mensaje: "",
+  });
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [sent, setSent] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSent(true);
+
+    if (sending) return;
+
+    setError("");
+    setSending(true);
+
+    try {
+      await enviarSolicitud({
+        nombre: form.nombre,
+        correo: form.correo,
+        mensaje:
+          `Asunto: ${form.asunto.trim()}\n\n${form.mensaje.trim()}`,
+        local_id: null,
+      });
+
+      setSent(true);
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : "No se pudo enviar el mensaje."
+      );
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
-    <div className="min-h-screen bg-[#E4D7F2]">
-      <div className="bg-[#FBF8FF] border-b border-[#CBB7DF]">
+    <div className="min-h-screen bg-[#F8F6F2]">
+      <div className="bg-[#FFFFFF] border-b border-[#E4DDE6]">
         <div className="max-w-7xl mx-auto px-4 py-10">
           <h1
-            className="text-4xl text-[#29323A] mb-2"
+            className="text-4xl text-[#302638] mb-2"
             style={{ fontFamily: "var(--font-display)" }}
           >
             Contacto
           </h1>
-          <p className="text-[#6E5B7D]">Estamos aquí para ayudarte</p>
+
+          <p className="text-[#62586B]">
+            Estamos aquí para ayudarte
+          </p>
         </div>
       </div>
 
@@ -2174,45 +1794,68 @@ function ContactPage() {
         <div className="grid lg:grid-cols-2 gap-12">
           <div>
             <h2
-              className="text-2xl text-[#29323A] mb-6"
+              className="text-2xl text-[#302638] mb-6"
               style={{ fontFamily: "var(--font-display)" }}
             >
               Información de Contacto
             </h2>
+
             <div className="space-y-5 mb-8">
               {[
                 {
                   icon: "📍",
-                  title: "Dirección",
+                  title: "Ubicación",
                   lines: [
-                    "Calz. de la Viga s/n esq. Av. Javier Rojo Gómez",
-                    "Col. Agrícola Pantitlán, Iztapalapa",
-                    "CDMX C.P. 08100",
-                    "*(Datos de demostración)",
+                    "Parque Tezontle",
+                    "Iztapalapa, Ciudad de México",
+                    "Consulta la dirección en el sitio oficial.",
                   ],
                 },
                 {
                   icon: "🕐",
                   title: "Horarios de Atención",
-                  lines: ["Lunes a Domingo: 10:00 – 21:00", "Walmart: 07:00 – 22:00", "Cinépolis: 10:00 – 23:30"],
+                  lines: [
+                    "Consulta los horarios vigentes en el sitio oficial.",
+                    "Los horarios pueden variar por establecimiento.",
+                  ],
                 },
                 {
                   icon: "📞",
-                  title: "Teléfonos",
-lines: ["Información general: 55 5600 0000", "Arrendamiento: 55 5600 0100", "*(Datos de demostración)"],
+                  title: "Atención al visitante",
+                  lines: [
+                    "Información general",
+                    "Consultas sobre establecimientos y servicios",
+                    "Utiliza nuestro formulario de contacto.",
+                  ],
                 },
                 {
                   icon: "✉️",
-                  title: "Correos Electrónicos",
-                  lines: ["info@parquetezontle.mx", "arrendamiento@parquetezontle.mx", "*(Datos de demostración)"],
+                  title: "Atención y solicitudes",
+                  lines: [
+                    "Información sobre locales comerciales",
+                    "Consultas de arrendamiento",
+                    "Seguimiento de solicitudes",
+                  ],
                 },
               ].map((item) => (
-                <div key={item.title} className="flex gap-4 p-5 bg-[#FBF8FF] rounded-2xl border border-[#CBB7DF]">
-                  <span className="text-2xl">{item.icon}</span>
+                <div
+                  key={item.title}
+                  className="flex gap-4 p-5 bg-[#FFFFFF] rounded-2xl border border-[#E4DDE6]"
+                >
+                  <span className="text-2xl">
+                    {item.icon}
+                  </span>
+
                   <div>
-                    <p className="font-bold text-[#29323A] mb-1">{item.title}</p>
+                    <p className="font-bold text-[#302638] mb-1">
+                      {item.title}
+                    </p>
+
                     {item.lines.map((line, i) => (
-                      <p key={i} className={`text-sm ${line.startsWith("*") ? "text-[#6E5B7D] italic text-xs" : "text-[#6E5B7D]"}`}>
+                      <p
+                        key={i}
+                        className="text-sm text-[#62586B]"
+                      >
                         {line}
                       </p>
                     ))}
@@ -2221,83 +1864,171 @@ lines: ["Información general: 55 5600 0000", "Arrendamiento: 55 5600 0100", "*(
               ))}
             </div>
 
-            <div className="bg-[#E8DDF0] rounded-2xl p-5">
-              <h3 className="font-bold text-[#29323A] mb-3">Redes Sociales</h3>
-              <div className="flex gap-3">
-                {["Facebook", "Instagram", "Twitter", "YouTube"].map((s) => (
-                  <button
-                    key={s}
-                    className="flex-1 bg-[#FBF8FF] text-[#4B3568] text-xs font-semibold py-2.5 rounded-xl border border-[#CBB7DF] hover:border-[#8B6FB3]/40 transition-colors"
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
+            <div className="bg-[#F1EBF5] rounded-2xl p-5">
+              <h3 className="font-bold text-[#302638] mb-3">
+                Sitio oficial
+              </h3>
+
+              <a
+                href="https://www.parquetezontle.com.mx/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block text-center bg-[#FFFFFF] text-[#4B3568] text-sm font-semibold py-3 rounded-xl border border-[#E4DDE6] hover:border-[#62477E] transition-colors"
+              >
+                Visitar Parque Tezontle ↗
+              </a>
             </div>
           </div>
 
           <div>
             <h2
-              className="text-2xl text-[#29323A] mb-6"
+              className="text-2xl text-[#302638] mb-6"
               style={{ fontFamily: "var(--font-display)" }}
             >
               Envíanos un Mensaje
             </h2>
 
             {sent ? (
-              <div className="bg-[#173024] border border-[#2D6649] rounded-2xl p-10 text-center animate-fade-in">
+              <div className="bg-[#EDF7F0] border border-[#B9DCC5] rounded-2xl p-10 text-center animate-fade-in">
                 <p className="text-5xl mb-4">✅</p>
-                <h3 className="font-bold text-[#8DD0AA] text-xl mb-2">¡Mensaje enviado!</h3>
-                <p className="text-[#79BC97] text-sm">Nos pondremos en contacto contigo muy pronto.</p>
-                <p className="text-[#5E9E7A] text-xs mt-3 italic">*Datos de demostración</p>
+
+                <h3 className="font-bold text-[#24633F] text-xl mb-2">
+                  ¡Mensaje enviado correctamente!
+                </h3>
+
+                <p className="text-[#397A53] text-sm">
+                  Tu solicitud ha sido registrada en el sistema.
+                </p>
+
+                <p className="text-[#397A53] text-xs mt-3">
+                  Estado de la solicitud: Pendiente de revisión.
+                </p>
+
                 <button
-                  onClick={() => { setSent(false); setForm({ nombre: "", correo: "", asunto: "", mensaje: "" }); }}
-                  className="mt-5 text-[#8B6FB3] font-medium hover:underline text-sm"
+                  type="button"
+                  onClick={() => {
+                    setSent(false);
+                    setError("");
+                    setForm({
+                      nombre: "",
+                      correo: "",
+                      asunto: "",
+                      mensaje: "",
+                    });
+                  }}
+                  className="mt-5 text-[#62477E] font-medium hover:underline text-sm"
                 >
                   Enviar otro mensaje
                 </button>
               </div>
             ) : (
-              <form onSubmit={handleSubmit} className="bg-[#FBF8FF] rounded-2xl border border-[#CBB7DF] p-6 space-y-4">
+              <form
+                onSubmit={handleSubmit}
+                className="bg-[#FFFFFF] rounded-2xl border border-[#E4DDE6] p-6 space-y-4"
+              >
                 {[
-                  { key: "nombre", label: "Nombre completo", type: "text", required: true },
-                  { key: "correo", label: "Correo electrónico", type: "email", required: true },
-                  { key: "asunto", label: "Asunto", type: "text", required: true },
+                  {
+                    key: "nombre",
+                    label: "Nombre completo",
+                    type: "text",
+                    maxLength: 150,
+                  },
+                  {
+                    key: "correo",
+                    label: "Correo electrónico",
+                    type: "email",
+                    maxLength: 254,
+                  },
+                  {
+                    key: "asunto",
+                    label: "Asunto",
+                    type: "text",
+                    maxLength: 150,
+                  },
                 ].map((field) => (
                   <div key={field.key}>
-                    <label className="text-xs text-[#6E5B7D] font-medium mb-1 block">
-                      {field.label} <span className="text-[#8B6FB3]">*</span>
+                    <label
+                      htmlFor={`contacto-${field.key}`}
+                      className="text-xs text-[#62586B] font-medium mb-1 block"
+                    >
+                      {field.label}
+                      <span className="text-[#62477E]"> *</span>
                     </label>
+
                     <input
+                      id={`contacto-${field.key}`}
                       type={field.type}
-                      required={field.required}
-                      value={(form as Record<string, string>)[field.key]}
-                      onChange={(e) => setForm({ ...form, [field.key]: e.target.value })}
-                      className="w-full px-4 py-3 rounded-xl border border-[#CBB7DF] text-sm text-[#29323A] focus:outline-none focus:border-[#8B6FB3] bg-[#FBF8FF]"
+                      required
+                      maxLength={field.maxLength}
+                      disabled={sending}
+                      value={
+                        (form as Record<string, string>)[field.key]
+                      }
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          [field.key]: e.target.value,
+                        })
+                      }
+                      className="w-full px-4 py-3 rounded-xl border border-[#E4DDE6] text-sm text-[#302638] focus:outline-none focus:border-[#62477E] bg-[#FFFFFF]"
                     />
                   </div>
                 ))}
+
                 <div>
-                  <label className="text-xs text-[#6E5B7D] font-medium mb-1 block">
-                    Mensaje <span className="text-[#8B6FB3]">*</span>
+                  <label
+                    htmlFor="contacto-mensaje"
+                    className="text-xs text-[#62586B] font-medium mb-1 block"
+                  >
+                    Mensaje
+                    <span className="text-[#62477E]"> *</span>
                   </label>
+
                   <textarea
+                    id="contacto-mensaje"
                     rows={5}
                     required
+                    minLength={5}
+                    maxLength={1800}
+                    disabled={sending}
                     value={form.mensaje}
-                    onChange={(e) => setForm({ ...form, mensaje: e.target.value })}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        mensaje: e.target.value,
+                      })
+                    }
                     placeholder="Escribe tu mensaje aquí..."
-                    className="w-full px-4 py-3 rounded-xl border border-[#CBB7DF] text-sm text-[#29323A] focus:outline-none focus:border-[#8B6FB3] resize-none bg-[#FBF8FF]"
+                    className="w-full px-4 py-3 rounded-xl border border-[#E4DDE6] text-sm text-[#302638] focus:outline-none focus:border-[#62477E] resize-none bg-[#FFFFFF]"
                   />
+
+                  <p className="text-xs text-[#62586B] text-right mt-1">
+                    {form.mensaje.length}/1800
+                  </p>
                 </div>
+
+                {error && (
+                  <div
+                    role="alert"
+                    className="bg-red-50 border border-red-200 text-red-700 text-sm p-3 rounded-xl"
+                  >
+                    {error}
+                  </div>
+                )}
+
                 <button
                   type="submit"
-                  className="w-full bg-[#8B6FB3] text-[#FDF8FF] font-bold py-4 rounded-xl hover:bg-[#755B9D] transition-colors"
+                  disabled={sending}
+                  className="w-full bg-[#62477E] text-[#FDF8FF] font-bold py-4 rounded-xl hover:bg-[#49335F] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Enviar Mensaje
+                  {sending
+                    ? "Enviando mensaje..."
+                    : "Enviar Mensaje"}
                 </button>
-                <p className="text-xs text-center text-[#6E5B7D] italic">
-                  *Datos de demostración — no se enviarán mensajes reales.
+
+                <p className="text-xs text-center text-[#62586B]">
+                  Tu mensaje será registrado para su revisión
+                  en este sistema académico.
                 </p>
               </form>
             )}
@@ -2307,8 +2038,6 @@ lines: ["Información general: 55 5600 0000", "Arrendamiento: 55 5600 0100", "*(
     </div>
   );
 }
-
-
 // ─── Authentication & Profile ─────────────────────────────────────────────────
 
 type AuthUser = {
@@ -2317,7 +2046,36 @@ type AuthUser = {
   telefono?: string;
   role: "usuario" | "admin";
 };
+async function obtenerPerfil(): Promise<AuthUser> {
+  if (!supabase) {
+    throw new Error("Supabase no está configurado.");
+  }
 
+  const { data, error } = await supabase.auth.getUser();
+
+  if (error || !data.user) {
+    throw new Error("No existe una sesión válida.");
+  }
+
+  const usuario = data.user;
+
+  const { data: perfil, error: errorPerfil } = await supabase
+    .from("profiles")
+    .select("nombre, role")
+    .eq("id", usuario.id)
+    .single();
+
+  if (errorPerfil || !perfil) {
+    throw new Error("No se pudo consultar el perfil.");
+  }
+
+  return {
+    nombre: perfil.nombre || usuario.email || "Usuario",
+    email: usuario.email || "",
+    telefono: usuario.user_metadata?.telefono || undefined,
+    role: perfil.role === "admin" ? "admin" : "usuario",
+  };
+}
 function LoginPage({
   onLogin,
   onBack,
@@ -2332,47 +2090,83 @@ function LoginPage({
   const [telefono, setTelefono] = useState("");
   const [error, setError] = useState("");
 
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-    const normalizedEmail = email.trim().toLowerCase();
-    if (!normalizedEmail.includes("@") || password.length < 6) {
-      setError("Usa un correo válido y una contraseña de al menos 6 caracteres.");
-      return;
-    }
-    if (mode === "register" && nombre.trim().length < 2) {
-      setError("Escribe tu nombre completo.");
-      return;
+  const submit = async (e: React.FormEvent) => {
+  e.preventDefault();
+  setError("");
+
+  if (!supabase) {
+    setError("Supabase no está configurado.");
+    return;
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+
+  if (!normalizedEmail.includes("@") || password.length < 6) {
+    setError("Ingresa un correo válido y una contraseña de al menos 6 caracteres.");
+    return;
+  }
+
+  if (mode === "register" && nombre.trim().length < 2) {
+    setError("Escribe tu nombre completo.");
+    return;
+  }
+
+  try {
+    if (mode === "register") {
+      const { data, error } = await supabase.auth.signUp({
+        email: normalizedEmail,
+        password,
+        options: {
+          data: {
+            nombre: nombre.trim(),
+            telefono: telefono.trim(),
+          },
+        },
+      });
+
+      if (error) throw error;
+
+      if (!data.session) {
+        setError("Revisa tu correo para confirmar tu cuenta.");
+        return;
+      }
+    } else {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: normalizedEmail,
+        password,
+      });
+
+      if (error) throw error;
     }
 
-    // La cuenta administrativa de demostración se detecta internamente; no se muestra selector de roles.
-    const isAdmin = mode === "login" && normalizedEmail === "admin@parquetezontle.com" && password === "admin123";
-    const user: AuthUser = {
-      nombre: isAdmin ? "Administrador Parque Tezontle" : (mode === "register" ? nombre.trim() : normalizedEmail.split("@")[0]),
-      email: normalizedEmail,
-      telefono: mode === "register" ? telefono : undefined,
-      role: isAdmin ? "admin" : "usuario",
-    };
-    localStorage.setItem("plazaTezontleUser", JSON.stringify(user));
+    const user = await obtenerPerfil();
     onLogin(user);
-  };
+
+  } catch (error) {
+    setError(
+      error instanceof Error
+        ? error.message
+        : "No se pudo completar la autenticación."
+    );
+  }
+};
 
   return (
-    <div className="min-h-[calc(100vh-64px)] bg-[#E4D7F2] px-4 py-12">
+    <div className="min-h-[calc(100vh-64px)] bg-[#F8F6F2] px-4 py-12">
       <div className="max-w-md mx-auto">
         <button onClick={onBack} className="text-[#624B78] hover:text-[#6F4B9E] mb-6">← Regresar</button>
-        <div className="bg-[#FBF8FF] border border-[#CBB7DF] rounded-3xl p-7 shadow-2xl">
-          <div className="w-14 h-14 rounded-2xl bg-[#8B6FB3] text-white grid place-items-center text-2xl mb-5">PT</div>
+        <div className="bg-[#FFFFFF] border border-[#E4DDE6] rounded-3xl p-7 shadow-2xl">
+          <div className="w-14 h-14 rounded-2xl bg-[#62477E] text-white grid place-items-center text-2xl mb-5">PT</div>
           <h1 className="text-3xl text-[#3F2D52] mb-2" style={{ fontFamily: "var(--font-display)" }}>
             {mode === "login" ? "Bienvenido de nuevo" : "Crea tu cuenta"}
           </h1>
-          <p className="text-[#6E5B7D] mb-6">
+          <p className="text-[#62586B] mb-6">
             {mode === "login" ? "Inicia sesión para continuar en Parque Tezontle." : "Crea tu cuenta para consultar locales y enviar solicitudes."}
           </p>
 
-          <div className="grid grid-cols-2 bg-[#E4D7F2] p-1 rounded-xl mb-6">
-            <button onClick={() => setMode("login")} className={`py-2.5 rounded-lg text-sm font-semibold ${mode === "login" ? "bg-[#8B6FB3] text-white" : "text-[#5B466F]"}`}>Iniciar sesión</button>
-            <button onClick={() => setMode("register")} className={`py-2.5 rounded-lg text-sm font-semibold ${mode === "register" ? "bg-[#8B6FB3] text-white" : "text-[#5B466F]"}`}>Crear cuenta</button>
+          <div className="grid grid-cols-2 bg-[#F8F6F2] p-1 rounded-xl mb-6">
+            <button onClick={() => setMode("login")} className={`py-2.5 rounded-lg text-sm font-semibold ${mode === "login" ? "bg-[#62477E] text-white" : "text-[#5B466F]"}`}>Iniciar sesión</button>
+            <button onClick={() => setMode("register")} className={`py-2.5 rounded-lg text-sm font-semibold ${mode === "register" ? "bg-[#62477E] text-white" : "text-[#5B466F]"}`}>Crear cuenta</button>
           </div>
 
           <form onSubmit={submit} className="space-y-4">
@@ -2399,7 +2193,7 @@ function LoginPage({
 
             {error && <p className="text-sm text-[#8A4660] bg-[#F5DFE8] border border-[#E4B8CA] rounded-xl p-3">{error}</p>}
 
-            <button type="submit" className="w-full bg-[#8B6FB3] text-white font-bold py-3.5 rounded-xl hover:bg-[#755B9D] transition-colors">
+            <button type="submit" className="w-full bg-[#62477E] text-white font-bold py-3.5 rounded-xl hover:bg-[#49335F] transition-colors">
               {mode === "login" ? "Entrar a mi cuenta" : "Crear mi cuenta"}
             </button>
           </form>
@@ -2419,39 +2213,58 @@ function ProfilePage({
   onNavigate: (page: Page) => void;
 }) {
   return (
-    <div className="min-h-[calc(100vh-64px)] bg-[#E4D7F2] px-4 py-10">
+    <div className="min-h-[calc(100vh-64px)] bg-[#F8F6F2] px-4 py-10">
       <div className="max-w-5xl mx-auto">
         <div className="mb-8">
           <p className="eyebrow-elegant">CUENTA PERSONAL</p>
-          <h1 className="text-4xl text-[#29323A] mt-2" style={{ fontFamily: "var(--font-display)" }}>Mi perfil</h1>
-          <p className="text-[#6E5B7D] mt-2">Administra tus datos y continúa con tus solicitudes de locales.</p>
+          <h1 className="text-4xl text-[#302638] mt-2" style={{ fontFamily: "var(--font-display)" }}>Mi perfil</h1>
+          <p className="text-[#62586B] mt-2">Administra tus datos y continúa con tus solicitudes de locales.</p>
         </div>
         <div className="grid lg:grid-cols-[1fr_1.3fr] gap-5">
-          <div className="bg-[#FBF8FF] border border-[#CBB7DF] rounded-3xl p-7">
-            <div className="w-16 h-16 rounded-full bg-[#8B6FB3] text-[#29323A] grid place-items-center text-xl font-bold mb-5">
+          <div className="bg-[#FFFFFF] border border-[#E4DDE6] rounded-3xl p-7">
+            <div className="w-16 h-16 rounded-full bg-[#62477E] text-[#302638] grid place-items-center text-xl font-bold mb-5">
               {user.nombre.charAt(0).toUpperCase()}
             </div>
-            <h2 className="text-2xl text-[#29323A]" style={{ fontFamily: "var(--font-display)" }}>{user.nombre}</h2>
-            <p className="text-[#6E5B7D] mt-1">{user.email}</p>
-            {user.telefono && <p className="text-[#6E5B7D] mt-1">{user.telefono}</p>}
-            <button onClick={onLogout} className="mt-6 w-full border border-[#70443B] text-[#E7A08C] font-semibold py-3 rounded-xl hover:bg-[#3A211D] transition-colors">
-              Cerrar sesión
-            </button>
+            <h2 className="text-2xl text-[#302638]" style={{ fontFamily: "var(--font-display)" }}>{user.nombre}</h2>
+            <p className="text-[#62586B] mt-1">{user.email}</p>
+            {user.telefono && (
+  <p className="text-[#62586B] mt-1">
+    {user.telefono}
+  </p>
+)}
+
+{user.role === "admin" && (
+  <button
+    type="button"
+    onClick={() => onNavigate("admin")}
+    className="mt-6 w-full bg-[#62477E] hover:bg-[#39274D] text-white font-semibold py-3 rounded-xl transition-colors"
+  >
+    Panel de administración
+  </button>
+)}
+
+<button
+  type="button"
+  onClick={onLogout}
+  className="mt-3 w-full border border-[#62477E] text-[#62477E] font-semibold py-3 rounded-xl hover:bg-[#F0EAF5] transition-colors"
+>
+  Cerrar sesión
+</button>
           </div>
           <div className="space-y-5">
-            <div className="bg-[#FBF8FF] border border-[#CBB7DF] rounded-3xl p-7">
+            <div className="bg-[#FFFFFF] border border-[#E4DDE6] rounded-3xl p-7">
               <p className="eyebrow-elegant">RENTA DE LOCALES</p>
-              <h2 className="text-2xl text-[#29323A] mt-2 mb-2" style={{ fontFamily: "var(--font-display)" }}>Encuentra tu próximo espacio</h2>
-              <p className="text-[#6E5B7D] leading-relaxed mb-5">Explora los locales disponibles y solicita información directamente desde tu cuenta.</p>
-              <button onClick={() => onNavigate("locales")} className="bg-[#8B6FB3] text-white font-bold px-5 py-3 rounded-xl hover:bg-[#A892C9] transition-colors">
+              <h2 className="text-2xl text-[#302638] mt-2 mb-2" style={{ fontFamily: "var(--font-display)" }}>Encuentra tu próximo espacio</h2>
+              <p className="text-[#62586B] leading-relaxed mb-5">Explora los locales disponibles y solicita información directamente desde tu cuenta.</p>
+              <button onClick={() => onNavigate("locales")} className="bg-[#62477E] text-white font-bold px-5 py-3 rounded-xl hover:bg-[#D8BD89] transition-colors">
                 Ver locales disponibles
               </button>
             </div>
-            <div className="bg-[#FBF8FF] border border-[#CBB7DF] rounded-3xl p-7">
+            <div className="bg-[#FFFFFF] border border-[#E4DDE6] rounded-3xl p-7">
               <p className="eyebrow-elegant">DATOS DE CUENTA</p>
               <div className="grid sm:grid-cols-2 gap-4 mt-4">
-                <div><p className="label-elegant">Nombre</p><p className="text-[#29323A]">{user.nombre}</p></div>
-                <div><p className="label-elegant">Correo</p><p className="text-[#29323A] break-all">{user.email}</p></div>
+                <div><p className="label-elegant">Nombre</p><p className="text-[#302638]">{user.nombre}</p></div>
+                <div><p className="label-elegant">Correo</p><p className="text-[#302638] break-all">{user.email}</p></div>
               </div>
               <p className="text-xs text-[#777F88] mt-5">Modo demostración: los datos se guardan localmente en este navegador.</p>
             </div>
@@ -2463,110 +2276,1001 @@ function ProfilePage({
 }
 
 
-function AdminPage({ user, onNavigate }: { user: AuthUser; onNavigate: (page: Page) => void }) {
-  const [activeTab, setActiveTab] = useState<"resumen" | "tiendas" | "promociones" | "locales" | "solicitudes">("resumen");
-  const [notice, setNotice] = useState("");
+function AdminPage({
+  user,
+  onNavigate,
+  onLogout,
+}: {
+  user: AuthUser;
+  onNavigate: (page: Page) => void;
+  onLogout: () => void;
+}) {
+  const [tab, setTab] = useState("Resumen");
+  const [edit, setEdit] = useState<RegistroAdmin | null>(null);
+  const [original, setOriginal] = useState<string | number | null>(null);
+  const [message, setMessage] = useState("");
   const [search, setSearch] = useState("");
-  const stats = [
-    { label: "Tiendas", value: stores.length, icon: "🏬", detail: "Negocios registrados" },
-    { label: "Promociones", value: promotions.length, icon: "🏷️", detail: "Promociones activas" },
-    { label: "Locales", value: localSpaces.length, icon: "📍", detail: `${localSpaces.filter(l => l.status === "disponible").length} disponibles` },
-    { label: "Restaurantes", value: restaurants.length, icon: "🍽️", detail: "Establecimientos" },
-  ];
-  const filteredStores = stores.filter(s => s.name.toLowerCase().includes(search.toLowerCase()));
-  const filteredPromos = promotions.filter(p => p.title.toLowerCase().includes(search.toLowerCase()));
-  const filteredLocals = localSpaces.filter(l => l.code.toLowerCase().includes(search.toLowerCase()) || l.zone.toLowerCase().includes(search.toLowerCase()));
+  const [floor, setFloor] = useState("Todos");
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
 
-  const showNotice = (message: string) => {
-    setNotice(message);
-    window.setTimeout(() => setNotice(""), 2200);
+  const [groups, setGroups] = useState<
+    Record<string, RegistroAdmin[]>
+  >({
+    Tiendas: [],
+    Restaurantes: [],
+    Servicios: [],
+    Promociones: [],
+    Locales: [],
+    Solicitudes: [],
+  });
+
+  const tables: Record<string, TablaAdmin> = {
+    Tiendas: "tiendas",
+    Restaurantes: "restaurantes",
+    Servicios: "servicios",
+    Promociones: "promociones",
+    Locales: "locales",
+    Solicitudes: "leads",
+  };
+
+  const icons: Record<string, string> = {
+    Resumen: "▦",
+    Tiendas: "▣",
+    Restaurantes: "♨",
+    Servicios: "◇",
+    Promociones: "%",
+    Locales: "⌂",
+    Solicitudes: "✉",
+  };
+
+  const levels = [
+    "Sótano 1",
+    "Planta Baja",
+    "Primer Nivel",
+    "Segundo Nivel",
+  ];
+
+  const labels: Record<string, string> = {
+    nombre: "Nombre",
+    titulo: "Título",
+    codigo: "Código",
+    piso: "Nivel",
+    categoria: "Categoría",
+    tipo: "Tipo",
+    descripcion: "Descripción",
+    imagen: "URL de imagen",
+    local: "Número de local",
+    horario: "Horario",
+    telefono: "Teléfono",
+    destacada: "Destacada",
+    destacado: "Destacado",
+    area_m2: "Superficie (m²)",
+    precio_mensual: "Precio mensual",
+    estado: "Estado",
+    descuento: "Descuento",
+    vigencia: "Vigencia",
+    terminos: "Condiciones",
+    tienda_id: "Tienda",
+    map_x: "Coordenada X",
+    map_y: "Coordenada Y",
+    galeria: "Galería",
+    etiquetas: "Etiquetas",
+    caracteristicas: "Características",
+    dimensiones: "Dimensiones",
+    zona: "Zona",
+    rango_precio: "Rango de precio",
+    sitio_web: "Sitio web",
+    activa: "Activa",
+    activo: "Activo",
+    publicada: "Publicada",
+    publicado: "Publicado",
+    ilustrativa: "Información ilustrativa",
+    ilustrativo: "Información ilustrativa",
+    correo: "Correo electrónico",
+    empresa: "Empresa",
+    mensaje: "Mensaje",
+    local_id: "Local solicitado",
+    created_at: "Fecha de registro",
+  };
+
+  const errorText = (error: unknown) => {
+    if (error instanceof Error) return error.message;
+
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "message" in error
+    ) {
+      return String(error.message);
+    }
+
+    return "Ocurrió un error inesperado.";
+  };
+
+  const load = async () => {
+    setLoading(true);
+
+    try {
+      const data = await cargarAdministracion();
+
+      setGroups({
+        Tiendas: data.tiendas,
+        Restaurantes: data.restaurantes,
+        Servicios: data.servicios,
+        Promociones: data.promociones,
+        Locales: data.locales,
+        Solicitudes: data.solicitudes,
+      });
+    } catch (error) {
+      setMessage(errorText(error));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const select = (k: string) => {
+    setTab(k);
+    setEdit(null);
+    setOriginal(null);
+    setSearch("");
+    setFloor("Todos");
+    setPage(1);
+    setMessage("");
+  };
+
+  const rows = groups[tab] ?? [];
+
+  const recordName = (r: RegistroAdmin) =>
+    String(r.nombre ?? r.titulo ?? r.codigo ?? r.id ?? "");
+
+  const filtered = rows.filter((r) => {
+    const text = [
+      recordName(r),
+      r.correo,
+      r.categoria,
+      r.tipo,
+      r.empresa,
+      r.estado,
+    ]
+      .join(" ")
+      .toLowerCase();
+
+    return (
+      text.includes(search.toLowerCase()) &&
+      (floor === "Todos" || r.piso === floor)
+    );
+  });
+
+  const pages = Math.max(1, Math.ceil(filtered.length / 10));
+  const current = Math.min(page, pages);
+
+  const templates: Record<string, RegistroAdmin> = {
+    Tiendas: {
+      nombre: "",
+      categoria: "moda",
+      local: "Por confirmar",
+      piso: "Planta Baja",
+      telefono: "",
+      horario: "Por confirmar",
+      descripcion: "",
+      imagen: "",
+      galeria: [],
+      sitio_web: "",
+      etiquetas: [],
+      map_x: null,
+      map_y: null,
+      destacada: false,
+      activa: false,
+    },
+
+    Restaurantes: {
+      nombre: "",
+      tipo: "",
+      local: "Por confirmar",
+      piso: "Planta Baja",
+      rango_precio: "Por confirmar",
+      horario: "Por confirmar",
+      telefono: "",
+      descripcion: "",
+      imagen: "",
+      etiquetas: [],
+      destacado: false,
+      activo: false,
+    },
+
+    Servicios: {
+      nombre: "",
+      tipo: "",
+      local: "Por confirmar",
+      piso: "Planta Baja",
+      telefono: "",
+      horario: "Por confirmar",
+      descripcion: "",
+      imagen: "",
+      etiquetas: [],
+      activo: false,
+    },
+
+    Promociones: {
+      tienda_id: null,
+      titulo: "",
+      descuento: "",
+      descripcion: "",
+      vigencia: null,
+      imagen: "",
+      terminos: "",
+      activa: true,
+      publicada: false,
+      ilustrativa: true,
+    },
+
+    Locales: {
+      codigo: "",
+      area_m2: null,
+      piso: "Planta Baja",
+      zona: "Ubicación por confirmar",
+      estado: "por_confirmar",
+      precio_mensual: null,
+      descripcion: "",
+      imagen: "",
+      galeria: [],
+      dimensiones: "",
+      caracteristicas: [],
+      map_x: null,
+      map_y: null,
+      publicado: false,
+      ilustrativo: true,
+    },
+  };
+
+  const numericFields = [
+    "tienda_id",
+    "area_m2",
+    "precio_mensual",
+    "map_x",
+    "map_y",
+  ];
+
+  const startNew = () => {
+    if (!templates[tab]) return;
+
+    setOriginal(null);
+    setEdit({ ...templates[tab] });
+    setMessage("");
+  };
+
+  const startEdit = (r: RegistroAdmin) => {
+    setOriginal(r.id as string | number);
+    setEdit({ ...r });
+    setMessage("");
+  };
+
+  const changeField = (key: string, value: unknown) => {
+    setEdit((previous) =>
+      previous ? { ...previous, [key]: value } : previous
+    );
+  };
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!edit || !tables[tab] || saving) return;
+
+    const datos = { ...edit };
+
+    if (
+      (datos.ilustrativa === true && datos.publicada === true) ||
+      (datos.ilustrativo === true && datos.publicado === true)
+    ) {
+      setMessage(
+        "No se puede publicar información ilustrativa como información comercial."
+      );
+      return;
+    }
+
+    if (
+      tab === "Promociones" &&
+      datos.publicada === true &&
+      (!datos.vigencia || !datos.activa)
+    ) {
+      setMessage(
+        "La promoción debe estar activa y tener una vigencia antes de publicarse."
+      );
+      return;
+    }
+
+    if (
+      tab === "Locales" &&
+      datos.publicado === true &&
+      datos.estado === "por_confirmar"
+    ) {
+      setMessage("Confirma el estado del local antes de publicarlo.");
+      return;
+    }
+
+    setSaving(true);
+    setMessage("");
+
+    try {
+      if (original === null) {
+        await agregarRegistro(tables[tab], datos);
+      } else {
+        await actualizarRegistro(tables[tab], original, datos);
+      }
+
+      setEdit(null);
+      setOriginal(null);
+
+      await load();
+      await cargarCatalogo();
+
+      setMessage("Registro guardado correctamente en Supabase.");
+    } catch (error) {
+      setMessage(errorText(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const hide = async (r: RegistroAdmin) => {
+    const tabla = tables[tab];
+
+    if (!tabla || tabla === "leads" || saving) return;
+
+    if (!confirm(`¿Ocultar "${recordName(r)}" del catálogo público?`)) {
+      return;
+    }
+
+    setSaving(true);
+
+    try {
+      await ocultarRegistro(tabla, r.id as string | number);
+
+      setEdit(null);
+      await load();
+      await cargarCatalogo();
+
+      setMessage("Registro ocultado correctamente.");
+    } catch (error) {
+      setMessage(errorText(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async (r: RegistroAdmin) => {
+    if (!tables[tab] || saving) return;
+
+    const warning =
+      tab === "Tiendas"
+        ? "\nTambién se pueden eliminar sus promociones relacionadas."
+        : "";
+
+    if (
+      !confirm(
+        `¿Eliminar definitivamente "${recordName(r)}"?` +
+          warning +
+          "\nEsta acción no se puede deshacer."
+      )
+    ) {
+      return;
+    }
+
+    setSaving(true);
+
+    try {
+      await eliminarRegistro(tables[tab], r.id as string | number);
+
+      setEdit(null);
+      await load();
+      await cargarCatalogo();
+
+      setMessage("Registro eliminado de Supabase.");
+    } catch (error) {
+      setMessage(errorText(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const changeLeadStatus = async (
+    id: string,
+    estado: "pendiente" | "en_revision" | "contactado" | "cerrado"
+  ) => {
+    setSaving(true);
+
+    try {
+      await actualizarSolicitud(id, estado);
+      await load();
+      setMessage("Estado de la solicitud actualizado.");
+    } catch (error) {
+      setMessage(errorText(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const publicCount = (key: string) =>
+    (groups[key] ?? []).filter((r) => {
+      if (key === "Tiendas") return r.activa === true;
+
+      if (key === "Restaurantes" || key === "Servicios") {
+        return r.activo === true;
+      }
+
+      if (key === "Promociones") {
+        return r.publicada === true && r.activa === true;
+      }
+
+      if (key === "Locales") return r.publicado === true;
+
+      return true;
+    }).length;
+
+  const publicationStatus = (r: RegistroAdmin) => {
+    if (tab === "Tiendas") {
+      return r.activa ? "Activo" : "Inactivo";
+    }
+
+    if (tab === "Restaurantes" || tab === "Servicios") {
+      return r.activo ? "Activo" : "Inactivo";
+    }
+
+    if (tab === "Promociones") {
+      return r.publicada && r.activa
+        ? "Publicado"
+        : "Sin publicar";
+    }
+
+    if (tab === "Locales") {
+      return r.publicado ? "Publicado" : "Sin publicar";
+    }
+
+    return String(r.estado ?? "Pendiente");
   };
 
   return (
-    <div className="min-h-screen bg-[#E4D7F2]">
-      <div className="bg-[#6F5790] text-white">
-        <div className="max-w-7xl mx-auto px-4 py-8">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <p className="text-white/70 text-xs font-bold tracking-[.18em]">ÁREA PRIVADA</p>
-              <h1 className="text-4xl mt-2" style={{ fontFamily: "var(--font-display)" }}>Panel de Administración</h1>
-              <p className="text-white/75 mt-2">Gestiona el contenido comercial y las solicitudes del portal.</p>
-            </div>
-            <div className="bg-white/10 border border-white/20 rounded-2xl px-4 py-3">
-              <p className="text-xs text-white/60">Sesión activa</p>
-              <p className="font-semibold">{user.nombre}</p>
-              <p className="text-xs text-white/70">Administrador</p>
-            </div>
+    <div className="admin-shell">
+      <aside className="admin-sidebar">
+        <div className="admin-brand">
+          <b>PT</b>
+          <div>
+            Parque Tezontle
+            <small>ADMINISTRACIÓN</small>
           </div>
         </div>
-      </div>
 
-      <div className="max-w-7xl mx-auto px-4 py-8">
-        {notice && <div className="mb-5 bg-[#E4F4EA] border border-[#B6DEC4] text-[#2E7146] rounded-xl p-3 text-sm font-semibold">{notice}</div>}
+        <p className="admin-menu-label">GESTIÓN DEL PORTAL</p>
 
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-7">
-          {stats.map(stat => (
-            <div key={stat.label} className="bg-[#FBF8FF] border border-[#CBB7DF] rounded-2xl p-5">
-              <div className="flex items-center justify-between"><span className="text-2xl">{stat.icon}</span><span className="text-3xl font-bold text-[#6F5790]">{stat.value}</span></div>
-              <p className="font-bold text-[#29323A] mt-3">{stat.label}</p>
-              <p className="text-xs text-[#6E5B7D] mt-1">{stat.detail}</p>
-            </div>
-          ))}
+        {["Resumen", ...Object.keys(groups)].map((k) => (
+          <button
+            type="button"
+            key={k}
+            disabled={saving}
+            className={tab === k ? "active" : ""}
+            onClick={() => select(k)}
+          >
+            <span>{icons[k]}</span>
+            {k}
+          </button>
+        ))}
+
+        <div className="admin-side-bottom">
+          <button onClick={() => onNavigate("map")}>
+            ◇ Ver mapa
+          </button>
+
+          <button onClick={() => onNavigate("home")}>
+            ↗ Ver sitio web
+          </button>
+
+          <button onClick={onLogout}>
+            ↪ Cerrar sesión
+          </button>
         </div>
+      </aside>
 
-        <div className="flex flex-wrap gap-2 mb-5">
-          {(["resumen", "tiendas", "promociones", "locales", "solicitudes"] as const).map(tab => (
-            <button key={tab} onClick={() => setActiveTab(tab)} className={`px-4 py-2.5 rounded-xl text-sm font-semibold border transition-colors ${activeTab === tab ? "bg-[#8B6FB3] text-white border-[#8B6FB3]" : "bg-[#FBF8FF] text-[#4B4650] border-[#CBB7DF] hover:border-[#8B6FB3]"}`}>
-              {tab === "resumen" ? "Resumen" : tab === "tiendas" ? "Tiendas" : tab === "promociones" ? "Promociones" : tab === "locales" ? "Locales" : "Solicitudes"}
-            </button>
-          ))}
-        </div>
+      <section className="admin-content">
+        <header className="admin-top">
+          <span>Administración / {tab}</span>
+          <strong>{user.nombre}</strong>
+        </header>
 
-        {activeTab === "resumen" && (
-          <div className="grid lg:grid-cols-2 gap-5">
-            <div className="bg-[#FBF8FF] border border-[#CBB7DF] rounded-2xl p-6">
-              <h2 className="text-xl font-bold text-[#29323A] mb-4">Acciones rápidas</h2>
-              <div className="grid sm:grid-cols-2 gap-3">
-                <button onClick={() => setActiveTab("tiendas")} className="p-4 rounded-xl bg-[#E4D7F2] text-left border border-[#CBB7DF] hover:border-[#8B6FB3]"><span className="text-xl">🏬</span><p className="font-bold mt-2">Gestionar tiendas</p><p className="text-xs text-[#6E5B7D]">Consultar negocios registrados.</p></button>
-                <button onClick={() => setActiveTab("promociones")} className="p-4 rounded-xl bg-[#E4D7F2] text-left border border-[#CBB7DF] hover:border-[#8B6FB3]"><span className="text-xl">🏷️</span><p className="font-bold mt-2">Gestionar promociones</p><p className="text-xs text-[#6E5B7D]">Revisar ofertas publicadas.</p></button>
-                <button onClick={() => setActiveTab("locales")} className="p-4 rounded-xl bg-[#E4D7F2] text-left border border-[#CBB7DF] hover:border-[#8B6FB3]"><span className="text-xl">📍</span><p className="font-bold mt-2">Control de locales</p><p className="text-xs text-[#6E5B7D]">Disponibilidad y negociación.</p></button>
-                <button onClick={() => setActiveTab("solicitudes")} className="p-4 rounded-xl bg-[#E4D7F2] text-left border border-[#CBB7DF] hover:border-[#8B6FB3]"><span className="text-xl">📨</span><p className="font-bold mt-2">Solicitudes</p><p className="text-xs text-[#6E5B7D]">Consultar contactos de prospectos.</p></button>
-              </div>
+        <div className="admin-body">
+          <h1>
+            {tab === "Resumen" ? "Panel de control" : tab}
+          </h1>
+
+          <p className="admin-muted">
+            {tab === "Resumen"
+              ? "Gestiona el centro comercial desde un solo lugar."
+              : "Consulta y administra la información del catálogo."}
+          </p>
+
+          <p className="admin-notice">
+            Sesión administrativa activa · Conexión con Supabase.
+          </p>
+
+          {message && (
+            <p role="status" className="admin-notice">
+              {message}
+            </p>
+          )}
+
+          {loading ? (
+            <div className="admin-panel">
+              <h2>Cargando información...</h2>
+              <p>Consultando la base de datos.</p>
             </div>
-            <div className="bg-[#FBF8FF] border border-[#CBB7DF] rounded-2xl p-6">
-              <h2 className="text-xl font-bold text-[#29323A] mb-4">Actividad reciente</h2>
-              <div className="space-y-3">
-                {["Catálogo de tiendas consultado", "Promociones verificadas", "Locales disponibles revisados", "Solicitud de información recibida"].map((item, i) => (
-                  <div key={item} className="flex items-center gap-3 p-3 rounded-xl bg-[#E4D7F2]"><span className="w-8 h-8 rounded-lg bg-[#8B6FB3]/15 grid place-items-center">{["👀", "🏷️", "📍", "📨"][i]}</span><div><p className="text-sm font-semibold text-[#29323A]">{item}</p><p className="text-xs text-[#6E5B7D]">Hoy · Registro de demostración</p></div></div>
+          ) : tab === "Resumen" ? (
+            <>
+              <div className="admin-stats">
+                {Object.entries(groups).map(([k, v]) => (
+                  <button
+                    key={k}
+                    onClick={() => select(k)}
+                    className="admin-stat"
+                  >
+                    <span>{icons[k]}</span>
+                    <strong>{v.length}</strong>
+                    <small>{k}</small>
+
+                    {k !== "Solicitudes" && (
+                      <small>{publicCount(k)} visibles</small>
+                    )}
+                  </button>
                 ))}
               </div>
+
+              <div className="admin-panel">
+                <h2>Distribución del catálogo</h2>
+
+                {Object.entries(groups).map(([k, v]) => (
+                  <div className="admin-chart" key={k}>
+                    <div>
+                      {k}
+                      <b>{v.length}</b>
+                    </div>
+
+                    <div className="admin-track">
+                      <span
+                        style={{
+                          width: `${
+                            (v.length /
+                              Math.max(
+                                1,
+                                ...Object.values(groups).map(
+                                  (a) => a.length
+                                )
+                              )) *
+                            100
+                          }%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="admin-panel">
+                <h2>Accesos rápidos</h2>
+
+                <div className="admin-actions">
+                  {Object.keys(groups).map((k) => (
+                    <button key={k} onClick={() => select(k)}>
+                      Gestionar {k.toLowerCase()} →
+                    </button>
+                  ))}
+
+                  <button onClick={() => void load()}>
+                    Actualizar información
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="admin-panel">
+              <div className="admin-toolbar">
+                <h2>Registros · {rows.length}</h2>
+
+                {tab !== "Solicitudes" && (
+                  <button
+                    className="admin-primary"
+                    disabled={saving}
+                    onClick={startNew}
+                  >
+                    + Agregar registro
+                  </button>
+                )}
+              </div>
+
+              <div className="admin-filters">
+                <input
+                  aria-label="Buscar registros"
+                  placeholder="Buscar registro..."
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
+                />
+
+                {!["Promociones", "Solicitudes"].includes(tab) && (
+                  <select
+                    aria-label="Filtrar por nivel"
+                    value={floor}
+                    onChange={(e) => {
+                      setFloor(e.target.value);
+                      setPage(1);
+                    }}
+                  >
+                    {["Todos", ...levels].map((f) => (
+                      <option key={f}>{f}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              {edit && tab !== "Solicitudes" && (
+                <form className="admin-form" onSubmit={save}>
+                  <h2>
+                    {original === null
+                      ? "Nuevo registro"
+                      : "Editar registro"}
+                  </h2>
+
+                  <div className="admin-fields">
+                    {Object.entries(edit)
+                      .filter(
+                        ([k]) =>
+                          !["id", "created_at", "updated_at"].includes(k)
+                      )
+                      .map(([k, v]) => (
+                        <label key={k}>
+                          {labels[k] ?? k}
+
+                          {typeof v === "boolean" ? (
+                            <input
+                              type="checkbox"
+                              checked={v}
+                              disabled={saving}
+                              onChange={(e) =>
+                                changeField(k, e.target.checked)
+                              }
+                            />
+                          ) : k === "piso" ? (
+                            <select
+                              value={String(v ?? "")}
+                              onChange={(e) =>
+                                changeField(k, e.target.value)
+                              }
+                            >
+                              {!levels.includes(String(v)) && (
+                                <option value={String(v ?? "")}>
+                                  {String(v ?? "Seleccionar")}
+                                </option>
+                              )}
+
+                              {levels.map((f) => (
+                                <option key={f}>{f}</option>
+                              ))}
+                            </select>
+                          ) : k === "tienda_id" ? (
+                            <select
+                              required
+                              value={String(v ?? "")}
+                              onChange={(e) =>
+                                changeField(
+                                  k,
+                                  e.target.value
+                                    ? Number(e.target.value)
+                                    : null
+                                )
+                              }
+                            >
+                              <option value="">
+                                Seleccionar tienda
+                              </option>
+
+                              {groups.Tiendas.filter(
+                                (t) => t.activa || t.id === v
+                              ).map((t) => (
+                                <option
+                                  key={String(t.id)}
+                                  value={String(t.id)}
+                                >
+                                  {String(t.nombre)} · {String(t.piso)}
+                                </option>
+                              ))}
+                            </select>
+                          ) : k === "categoria" ? (
+                            <select
+                              value={String(v ?? "")}
+                              onChange={(e) =>
+                                changeField(k, e.target.value)
+                              }
+                            >
+                              {!Object.keys(categoryLabels).includes(
+                                String(v)
+                              ) && (
+                                <option value={String(v ?? "")}>
+                                  {String(v ?? "")}
+                                </option>
+                              )}
+
+                              {Object.entries(categoryLabels).map(
+                                ([key, label]) => (
+                                  <option key={key} value={key}>
+                                    {label}
+                                  </option>
+                                )
+                              )}
+                            </select>
+                          ) : k === "estado" ? (
+                            <select
+                              value={String(v ?? "")}
+                              onChange={(e) =>
+                                changeField(k, e.target.value)
+                              }
+                            >
+                              {Array.from(
+                                new Set([
+                                  String(v ?? "por_confirmar"),
+                                  "por_confirmar",
+                                  "disponible",
+                                  "en-negociacion",
+                                  "ocupado",
+                                ])
+                              ).map((o) => (
+                                <option key={o}>{o}</option>
+                              ))}
+                            </select>
+                          ) : k === "vigencia" ? (
+                            <input
+                              type="date"
+                              value={String(v ?? "").slice(0, 10)}
+                              onChange={(e) =>
+                                changeField(k, e.target.value || null)
+                              }
+                            />
+                          ) : k === "descripcion" ||
+                            k === "terminos" ? (
+                            <textarea
+                              value={String(v ?? "")}
+                              onChange={(e) =>
+                                changeField(k, e.target.value)
+                              }
+                            />
+                          ) : Array.isArray(v) ? (
+                            <textarea
+                              value={v.join("\n")}
+                              onChange={(e) =>
+                                changeField(
+                                  k,
+                                  e.target.value.split("\n")
+                                )
+                              }
+                              placeholder="Un elemento por línea"
+                            />
+                          ) : (
+                            <input
+                              required={[
+                                "nombre",
+                                "titulo",
+                                "codigo",
+                                "area_m2",
+                              ].includes(k)}
+                              type={
+                                numericFields.includes(k)
+                                  ? "number"
+                                  : "text"
+                              }
+                              step="any"
+                              value={String(v ?? "")}
+                              onChange={(e) =>
+                                changeField(
+                                  k,
+                                  numericFields.includes(k)
+                                    ? e.target.value === ""
+                                      ? null
+                                      : Number(e.target.value)
+                                    : e.target.value
+                                )
+                              }
+                            />
+                          )}
+                        </label>
+                      ))}
+                  </div>
+
+                  {typeof edit.imagen === "string" &&
+                    edit.imagen && (
+                      <ImageWithFallback
+                        src={edit.imagen}
+                        alt="Vista previa"
+                        className="admin-preview"
+                      />
+                    )}
+
+                  <div className="admin-actions">
+                    <button
+                      className="admin-primary"
+                      type="submit"
+                      disabled={saving}
+                    >
+                      {saving ? "Guardando..." : "Guardar cambios"}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => setEdit(null)}
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Nombre / registro</th>
+                      <th>
+                        {tab === "Solicitudes"
+                          ? "Contacto"
+                          : "Nivel / categoría"}
+                      </th>
+                      <th>Estado</th>
+                      <th>Acciones</th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {filtered
+                      .slice((current - 1) * 10, current * 10)
+                      .map((r) => (
+                        <tr key={String(r.id)}>
+                          <td>
+                            <div className="admin-record">
+                              {typeof r.imagen === "string" &&
+                                r.imagen && (
+                                  <ImageWithFallback
+                                    src={r.imagen}
+                                    alt=""
+                                    className="admin-thumb"
+                                  />
+                                )}
+
+                              <strong>{recordName(r)}</strong>
+                            </div>
+
+                            {tab === "Solicitudes" && (
+                              <p>{String(r.mensaje ?? "")}</p>
+                            )}
+                          </td>
+
+                          <td>
+                            {tab === "Solicitudes" ? (
+                              <>
+                                <div>{String(r.correo ?? "")}</div>
+                                <div>{String(r.telefono ?? "")}</div>
+                                <div>{String(r.empresa ?? "")}</div>
+                              </>
+                            ) : (
+                              String(
+                                r.piso ??
+                                  r.categoria ??
+                                  r.tipo ??
+                                  "—"
+                              )
+                            )}
+                          </td>
+
+                          <td>{publicationStatus(r)}</td>
+
+                          <td>
+                            <div className="admin-actions">
+                              {tab === "Solicitudes" ? (
+                                <select
+                                  disabled={saving}
+                                  value={String(r.estado)}
+                                  onChange={(e) =>
+                                    void changeLeadStatus(
+                                      String(r.id),
+                                      e.target.value as
+                                        | "pendiente"
+                                        | "en_revision"
+                                        | "contactado"
+                                        | "cerrado"
+                                    )
+                                  }
+                                >
+                                  <option value="pendiente">
+                                    Pendiente
+                                  </option>
+                                  <option value="en_revision">
+                                    En revisión
+                                  </option>
+                                  <option value="contactado">
+                                    Contactado
+                                  </option>
+                                  <option value="cerrado">
+                                    Cerrado
+                                  </option>
+                                </select>
+                              ) : (
+                                <>
+                                  <button
+                                    disabled={saving}
+                                    onClick={() => startEdit(r)}
+                                  >
+                                    Editar
+                                  </button>
+
+                                  <button
+                                    disabled={saving}
+                                    onClick={() => void hide(r)}
+                                  >
+                                    Ocultar
+                                  </button>
+                                </>
+                              )}
+
+                              <button
+                                className="admin-delete"
+                                disabled={saving}
+                                onClick={() => void remove(r)}
+                              >
+                                Eliminar
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+
+                {!filtered.length && (
+                  <p className="admin-muted">
+                    No se encontraron registros.
+                  </p>
+                )}
+              </div>
+
+              <div className="admin-pagination">
+                <span>
+                  {filtered.length} registros · Página {current} de{" "}
+                  {pages}
+                </span>
+
+                <div className="admin-actions">
+                  <button
+                    disabled={current <= 1}
+                    onClick={() => setPage(current - 1)}
+                  >
+                    Anterior
+                  </button>
+
+                  <button
+                    disabled={current >= pages}
+                    onClick={() => setPage(current + 1)}
+                  >
+                    Siguiente
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        )}
-
-        {activeTab !== "resumen" && activeTab !== "solicitudes" && (
-          <div className="bg-[#FBF8FF] border border-[#CBB7DF] rounded-2xl p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-              <div><h2 className="text-xl font-bold text-[#29323A]">{activeTab === "tiendas" ? "Tiendas registradas" : activeTab === "promociones" ? "Promociones registradas" : "Locales comerciales"}</h2><p className="text-sm text-[#6E5B7D]">Información de la base de datos del proyecto.</p></div>
-              <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar..." className="input-elegant max-w-xs" />
-            </div>
-            {activeTab === "tiendas" && <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">{filteredStores.map(s => <div key={s.id} className="p-4 rounded-xl bg-[#E4D7F2] border border-[#CBB7DF]"><div className="flex justify-between gap-2"><b>{s.name}</b><span className="text-xs bg-[#E4D9EF] text-[#6F5790] px-2 py-1 rounded-full">{s.category}</span></div><p className="text-xs text-[#6E5B7D] mt-2">{s.local} · {s.floor}</p><button onClick={() => showNotice(`Tienda ${s.name} seleccionada para gestión.`)} className="mt-3 text-xs font-bold text-[#8B6FB3]">Gestionar →</button></div>)}</div>}
-            {activeTab === "promociones" && <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">{filteredPromos.map(p => <div key={p.id} className="p-4 rounded-xl bg-[#E4D7F2] border border-[#CBB7DF]"><b className="text-sm">{p.title}</b><p className="text-xs text-[#6E5B7D] mt-2">{p.storeName} · {p.discount}</p><p className="text-xs text-[#6E5B7D]">Vigencia: {p.validUntil}</p><button onClick={() => showNotice(`Promoción ${p.title} seleccionada para gestión.`)} className="mt-3 text-xs font-bold text-[#8B6FB3]">Gestionar →</button></div>)}</div>}
-            {activeTab === "locales" && <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">{filteredLocals.map(l => <div key={l.id} className="p-4 rounded-xl bg-[#E4D7F2] border border-[#CBB7DF]"><div className="flex justify-between gap-2"><b>{l.code}</b><StatusBadge status={l.status} /></div><p className="text-xs text-[#6E5B7D] mt-2">{l.area} m² · {l.zone} · {l.floor}</p><p className="text-xs text-[#6E5B7D]">Precio: {l.price}</p><button onClick={() => showNotice(`Local ${l.code} seleccionado para gestión.`)} className="mt-3 text-xs font-bold text-[#8B6FB3]">Gestionar →</button></div>)}</div>}
-          </div>
-        )}
-
-        {activeTab === "solicitudes" && (
-          <div className="grid lg:grid-cols-3 gap-4">
-            {[{title:"Nuevas",count:4,icon:"📨"},{title:"En revisión",count:3,icon:"🔎"},{title:"Atendidas",count:8,icon:"✅"}].map(x => <div key={x.title} className="bg-[#FBF8FF] border border-[#CBB7DF] rounded-2xl p-6"><span className="text-2xl">{x.icon}</span><p className="text-sm text-[#6E5B7D] mt-4">{x.title}</p><p className="text-4xl font-bold text-[#6F5790] mt-1">{x.count}</p><button onClick={() => showNotice(`Vista de solicitudes: ${x.title}.`)} className="mt-4 text-sm font-semibold text-[#8B6FB3]">Ver solicitudes →</button></div>)}
-          </div>
-        )}
-
-        <div className="mt-7 flex flex-wrap gap-3">
-          <button onClick={() => onNavigate("home")} className="border border-[#CBB7DF] bg-[#FBF8FF] text-[#4B4650] px-5 py-3 rounded-xl font-semibold">Ver portal público</button>
-          <button onClick={() => onNavigate("locales")} className="bg-[#8B6FB3] text-white px-5 py-3 rounded-xl font-semibold">Ver locales</button>
+          )}
         </div>
-      </div>
+      </section>
     </div>
   );
 }
@@ -2590,20 +3294,60 @@ export default function App() {
   const [selectedPromoId, setSelectedPromoId] = useState<string | null>(null);
   const [selectedLocalId, setSelectedLocalId] = useState<string | null>(null);
   const [prevPage, setPrevPage] = useState<Page>("home");
-  const [authUser, setAuthUser] = useState<AuthUser | null>(() => {
-    try {
-      const saved = localStorage.getItem("plazaTezontleUser");
-      return saved ? { role: "usuario", ...JSON.parse(saved) } : null;
-    } catch {
-      return null;
-    }
-  });
-  const contentRef = useRef<HTMLDivElement>(null);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+const [authReady, setAuthReady] = useState(false);
 
+useEffect(() => {
+  const client = supabase;
+
+  if (!client) {
+    setAuthReady(true);
+    return;
+  }
+
+  let activo = true;
+  let revision = 0;
+
+  const { data: { subscription } } =
+    client.auth.onAuthStateChange((_event, session) => {
+      const actual = ++revision;
+
+      if (!session) {
+        setAuthUser(null);
+        setAuthReady(true);
+        return;
+      }
+
+      setTimeout(async () => {
+        if (!activo || actual !== revision) return;
+
+        try {
+          const usuario = await obtenerPerfil();
+
+          if (activo && actual === revision) {
+            setAuthUser(usuario);
+          }
+        } catch (error) {
+          if (activo && actual === revision) {
+            setAuthUser(null);
+            console.error("Error al recuperar la sesión:", error);
+          }
+        } finally {
+          if (activo && actual === revision) {
+            setAuthReady(true);
+          }
+        }
+      }, 0);
+    });
+
+  return () => {
+    activo = false;
+    subscription.unsubscribe();
+  };
+}, []);
   const navigate = (p: Page) => {
     setPrevPage(page);
     setPage(p);
-    contentRef.current?.scrollTo({ top: 0, behavior: "smooth" });
     window.scrollTo({ top: 0 });
   };
 
@@ -2627,11 +3371,26 @@ export default function App() {
     navigate(user.role === "admin" ? "admin" : "home");
   };
 
-  const handleLogout = () => {
+ const handleLogout = async () => {
+  if (supabase) {
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      console.error("Error al cerrar sesión:", error.message);
+      alert("No se pudo cerrar la sesión. Intenta nuevamente.");
+      return;
+    }
+  }
+
+  try {
     localStorage.removeItem("plazaTezontleUser");
-    setAuthUser(null);
-    navigate("home");
-  };
+  } catch {
+    console.warn("No se pudo limpiar el almacenamiento local.");
+  }
+
+  setAuthUser(null);
+  navigate("home");
+};
 
   const selectedStore = selectedStoreId ? stores.find((s) => s.id === selectedStoreId) : null;
   const selectedPromo = selectedPromoId ? promotions.find((p) => p.id === selectedPromoId) : null;
@@ -2659,7 +3418,7 @@ export default function App() {
           />
         ) : null;
       case "map":
-        return <MallMapPage onSelectStore={selectStore} />;
+        return <MallMapPage onSelectStore={selectStore} initialId={prevPage === "store-detail" ? selectedStoreId ?? undefined : undefined} />;
       case "promotions":
         return <PromotionsPage onSelectPromotion={selectPromotion} />;
       case "promotion-detail":
@@ -2671,7 +3430,7 @@ export default function App() {
           />
         ) : null;
       case "locales":
-        return <LocalesPage onSelectLocal={selectLocal} />;
+        return <LocalesPage onSelectLocal={selectLocal} onContact={()=>navigate("contact")} />;
       case "local-detail":
         return selectedLocal ? (
           <LocalDetailPage
@@ -2698,13 +3457,21 @@ export default function App() {
           <LoginPage onLogin={handleLogin} onBack={() => navigate("home")} />
         );
       case "admin":
-        return authUser?.role === "admin" ? (
-          <AdminPage user={authUser} onNavigate={navigate} />
-        ) : (
-          <LoginPage onLogin={handleLogin} onBack={() => navigate("home")} />
-        );
-      default:
-        return null;
+  return supabase && authUser?.role === "admin" ? (
+    <AdminPage
+      user={authUser}
+      onNavigate={navigate}
+      onLogout={handleLogout}
+    />
+  ) : (
+    <LoginPage
+      onLogin={handleLogin}
+      onBack={() => navigate("home")}
+    />
+  );
+
+default:
+  return null;
     }
   };
 
@@ -2716,13 +3483,15 @@ export default function App() {
     </main>
   );
   if (!catalogoListo) return <main style={{ padding: 32 }}>Cargando catálogo…</main>;
-
+if (!authReady) {
+  return <main style={{ padding: 32 }}>Verificando sesión…</main>;
+}
   return (
-    <div className="min-h-screen bg-[#E4D7F2]">
-      <Header currentPage={page} navigate={navigate} isLoggedIn={!!authUser} />
-      <main className="animate-fade-in" key={page}>
-        {renderPage()}
-      </main>
-    </div>
-  );
+  <div className="min-h-screen bg-[#F8F6F2]">
+    {page !== "admin" && <Header currentPage={page} navigate={navigate} isLoggedIn={!!authUser} />}
+    <main className="animate-fade-in" key={page}>
+      {renderPage()}
+    </main>
+  </div>
+);
 }

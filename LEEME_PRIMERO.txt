@@ -1,0 +1,9 @@
+PARQUE TEZONTLE — Proyecto completo
+Extrae el ZIP en una carpeta nueva y abre esa carpeta en VS Code.
+En PowerShell, desde la carpeta que contiene package.json:
+  npm ci
+  npx tsc --noEmit
+  npm run dev -- --host 127.0.0.1 --port 5185 --strictPort
+Abre http://127.0.0.1:5185/
+No necesitas .env.local para la demostración. Supabase y autenticación real pendientes.
+Imágenes, promociones y locales ilustrativos; plano esquemático.
