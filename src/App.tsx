@@ -308,18 +308,18 @@ function Header({
                 }`}
               >
                 {item.label}
-              </button>
+           </button>
             ))}
           </div>
           <button
             onClick={() => go("locales")}
-            className="mt-3 w-full bg-[#62477E] text-[#302638] text-sm font-semibold px-4 py-3 rounded-xl"
+            className="mt-3 w-full bg-[#62477E] text-white text-sm font-semibold px-4 py-3 rounded-xl"
           >
             Rentar un Local
           </button>
           <button
             onClick={() => go(isLoggedIn ? "profile" : "login")}
-            className="mt-2 w-full border border-[#E4DDE6] text-[#FDF8FF] text-sm font-semibold px-4 py-3 rounded-xl"
+            className="mt-2 w-full border border-[#E4DDE6] bg-white text-[#62477E] text-sm font-semibold px-4 py-3 rounded-xl"
           >
             {isLoggedIn ? "Mi perfil" : "Iniciar sesión"}
           </button>
